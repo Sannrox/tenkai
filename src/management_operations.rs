@@ -1073,7 +1073,11 @@ impl ManagementOperations {
                     .any(|cause| cause.is::<crate::software_compatibility::ReleaseNotPublished>());
                 if not_published {
                     ManagementError::NotFound(format!("{error:#}"))
-                } else if is_invalid_identifier(&error) {
+                } else if is_invalid_identifier(&error)
+                    || error.chain().any(|cause| {
+                        cause.is::<crate::software_compatibility::MalformedReleaseSpec>()
+                    })
+                {
                     ManagementError::BadRequest(format!("{error:#}"))
                 } else {
                     ManagementError::Unavailable(

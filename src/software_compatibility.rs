@@ -1268,7 +1268,6 @@ pub async fn report(
         .map(Into::into))
 }
 
-/// Same as [`report`], including which deployed release satisfied each required contract.
 /// The compatibility read named a release the catalog does not hold. Hosts
 /// find it in the error chain and answer not found.
 #[derive(Debug, thiserror::Error)]
@@ -1277,6 +1276,15 @@ pub struct ReleaseNotPublished {
     release: String,
 }
 
+/// The compatibility read named a release that is neither `product@version`
+/// nor a release id. Hosts find it in the error chain and answer bad request.
+#[derive(Debug, thiserror::Error)]
+#[error("release {spec} is not product@version or a release id")]
+pub struct MalformedReleaseSpec {
+    spec: String,
+}
+
+/// Same as [`report`], including which deployed release satisfied each required contract.
 pub async fn report_outcome(
     ctx: &mut crate::client::Ctx,
     environment: &str,
@@ -1298,7 +1306,9 @@ pub(crate) async fn report_eval(
     } else {
         let (product, version) = release
             .split_once('@')
-            .context("expected product@version")?;
+            .ok_or_else(|| MalformedReleaseSpec {
+                spec: release.to_owned(),
+            })?;
         crate::ontology::validate_identifier("product", product)?;
         crate::ontology::validate_identifier("version", version)?;
         crate::ontology::release_id(product, version)
