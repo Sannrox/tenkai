@@ -81,14 +81,26 @@ pub const ACTION_EMERGENCY_OVERRIDE: &str = "tenkai.emergency_maintenance_overri
 
 pub const MAX_OPAQUE_IDENTIFIER_BYTES: usize = 256;
 
+/// A name that fails Tenkai's identifier syntax. It is the caller's error:
+/// hosts find it in an error chain (`error.chain().any(|e| e.is::<_>())`)
+/// and answer invalid request instead of a server fault.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{label} must start with an ASCII letter or digit and contain only letters, digits, '.', '_', '-', or '+'"
+)]
+pub struct InvalidIdentifier {
+    label: String,
+}
+
 pub fn validate_identifier(label: &str, value: &str) -> Result<()> {
     let mut chars = value.chars();
     if !matches!(chars.next(), Some(first) if first.is_ascii_alphanumeric())
         || !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '+'))
     {
-        bail!(
-            "{label} must start with an ASCII letter or digit and contain only letters, digits, '.', '_', '-', or '+'"
-        );
+        return Err(InvalidIdentifier {
+            label: label.to_owned(),
+        }
+        .into());
     }
     Ok(())
 }

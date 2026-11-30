@@ -5178,7 +5178,6 @@ fn map_history_error(error: anyhow::Error) -> ManagementError {
     if message.contains("limit must be")
         || message.contains("history cursor is invalid")
         || message.contains("delivery report period is empty")
-        || message.contains("must start with an ASCII letter")
     {
         ManagementError::BadRequest(message)
     } else {
@@ -5188,7 +5187,9 @@ fn map_history_error(error: anyhow::Error) -> ManagementError {
 
 fn map_environment_error(error: anyhow::Error) -> ManagementError {
     let message = format!("{error:#}");
-    if message.contains("not registered") || message.contains("has no instance") {
+    if is_invalid_identifier(&error) {
+        ManagementError::BadRequest(message)
+    } else if message.contains("not registered") || message.contains("has no instance") {
         ManagementError::NotFound(message)
     } else if message.contains("apply in progress")
         || message.contains("active delivery work")
@@ -5255,8 +5256,21 @@ fn delivery_page_query(
     Ok((limit, after))
 }
 
+/// Fallback for core errors with no finer mapping. A malformed identifier
+/// stays the caller's error even here.
 fn internal(error: anyhow::Error) -> ManagementError {
-    ManagementError::Internal(format!("{error:#}"))
+    let message = format!("{error:#}");
+    if is_invalid_identifier(&error) {
+        ManagementError::BadRequest(message)
+    } else {
+        ManagementError::Internal(message)
+    }
+}
+
+fn is_invalid_identifier(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.is::<crate::ontology::InvalidIdentifier>())
 }
 
 fn map_migration_error(error: anyhow::Error) -> ManagementError {
