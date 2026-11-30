@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
+
+use crate::query::Query;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse as _, Response};
 
@@ -324,7 +326,7 @@ pub(super) struct ApplyQuery {
 pub(super) async fn apply_plan(
     State(state): State<Arc<AppState>>,
     Path(plan_id): Path<String>,
-    axum::extract::Query(query): axum::extract::Query<ApplyQuery>,
+    Query(query): Query<ApplyQuery>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {

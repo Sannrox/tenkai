@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
+
+use crate::query::Query;
 use axum::http::{HeaderMap, Method};
 use axum::response::Response;
 use tenkai::environment_config::ConfigResource;

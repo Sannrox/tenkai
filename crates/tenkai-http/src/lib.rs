@@ -14,6 +14,7 @@ mod lifecycle;
 pub mod oci_registry;
 mod opening;
 mod package_migration;
+mod query;
 mod remote_client;
 mod remote_client_lifecycle;
 mod router;
