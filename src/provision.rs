@@ -500,6 +500,21 @@ pub fn leftover_lock_detail(stderr: &str) -> String {
     )
 }
 
+/// The tool refused a saved plan because the state changed after it was
+/// prepared, for example by an apply run outside Tenkai.
+pub fn is_stale_saved_plan(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().contains("saved plan is stale")
+}
+
+/// Names what happened and the way forward: the apply attempt clears the
+/// saved plan (see `apply_receipt`), so the next reconcile prepares again.
+pub fn stale_saved_plan_detail(stderr: &str) -> String {
+    format!(
+        "the approved saved plan is stale: the state changed outside the approved plan and nothing was applied; the next reconcile prepares a new saved plan for approval: {}",
+        crate::software_executor::sanitize_diagnostic_text(stderr)
+    )
+}
+
 /// Stored prepare for `instance`, when one exists.
 pub fn stored_saved_plan(env_obj: &Object, instance: &str) -> Result<Option<SavedPlanRecord>> {
     let Some(raw) = env_obj

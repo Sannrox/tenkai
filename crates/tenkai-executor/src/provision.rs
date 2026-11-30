@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail};
 use tenkai::provision::{
-    PreparedPlan, ProvisionCli, ProvisionSummary, is_leftover_lock, leftover_lock_detail,
-    summary_from_plan_json,
+    PreparedPlan, ProvisionCli, ProvisionSummary, is_leftover_lock, is_stale_saved_plan,
+    leftover_lock_detail, stale_saved_plan_detail, summary_from_plan_json,
 };
 use tenkai::software_executor::{
     SoftwareApplyRequest, SoftwareDeployPhase, SoftwareExecutor, SoftwareObserveStatus,
@@ -104,6 +104,9 @@ impl ProvisionExecutor {
         let stderr = String::from_utf8_lossy(&output.stderr);
         if is_leftover_lock(&stderr) {
             bail!(leftover_lock_detail(&stderr));
+        }
+        if is_stale_saved_plan(&stderr) {
+            bail!(stale_saved_plan_detail(&stderr));
         }
         let detail = sanitize_diagnostic_text(stderr.trim());
         bail!(format_software_phase_error(
@@ -487,6 +490,37 @@ exit 1
             .to_string();
         assert!(err.contains("never broken"), "{err}");
         assert!(!err.to_ascii_lowercase().contains("force-unlock"), "{err}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Someone applied outside Tenkai after prepare, so the tool refuses the
+    /// approved saved plan as stale. The refusal must say the state changed
+    /// outside the approved plan and that a new prepare is the way forward,
+    /// not read as a generic apply failure.
+    #[test]
+    fn a_saved_plan_made_stale_outside_tenkai_names_the_next_step() {
+        let root = tmp();
+        let executor = fake_cli(
+            &root,
+            r#"#!/bin/sh
+case "$1" in
+  init) ;;
+  apply)
+    printf 'Error: Saved plan is stale\n\nThe given plan file can no longer be applied because the state was changed by\nanother operation after the plan was created.\n' >&2
+    exit 1
+    ;;
+  *) echo "unexpected $1" >&2; exit 1 ;;
+esac
+"#,
+        );
+        let request = request(&root);
+        let err = executor
+            .apply_provision(&request, b"planned", &AtomicBool::new(false))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("stale"), "{err}");
+        assert!(err.contains("outside"), "{err}");
+        assert!(err.contains("prepare"), "{err}");
         let _ = std::fs::remove_dir_all(root);
     }
 
