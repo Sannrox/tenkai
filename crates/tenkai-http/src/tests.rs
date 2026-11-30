@@ -42,6 +42,7 @@ mod tenant;
 mod tenant_routes;
 mod trace_context;
 mod trust;
+mod unknown_plan;
 mod upgrade_pace;
 mod webhook_attribution;
 

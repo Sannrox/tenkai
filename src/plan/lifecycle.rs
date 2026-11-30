@@ -363,7 +363,7 @@ pub(super) async fn load(ctx: &mut Ctx, id: &str) -> Result<Plan> {
     let object = ctx
         .get(id)
         .await?
-        .with_context(|| format!("plan {id} not found"))?;
+        .ok_or_else(|| super::PlanNotFound { id: id.to_owned() })?;
     from_object(&object)
 }
 
