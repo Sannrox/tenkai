@@ -5140,7 +5140,10 @@ fn map_plan_lifecycle_error(error: anyhow::Error) -> ManagementError {
         };
     }
     let message = format!("{error:#}");
-    if message.contains("not registered")
+    if error
+        .chain()
+        .any(|cause| cause.is::<crate::plan::PlanNotFound>())
+        || message.contains("not registered")
         || message.contains("does not exist")
         || message.contains("is not stored")
         || message.contains("unknown plan")

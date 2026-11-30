@@ -700,6 +700,14 @@ pub async fn store(ctx: &mut Ctx, plan: &Plan) -> Result<()> {
     lifecycle::store(ctx, plan).await
 }
 
+/// No plan is stored under the requested id. Hosts find it in an error
+/// chain and answer not found rather than invalid request.
+#[derive(Debug, thiserror::Error)]
+#[error("plan {id} not found")]
+pub struct PlanNotFound {
+    id: String,
+}
+
 pub async fn load(ctx: &mut Ctx, id: &str) -> Result<Plan> {
     lifecycle::load(ctx, id).await
 }
