@@ -1269,6 +1269,14 @@ pub async fn report(
 }
 
 /// Same as [`report`], including which deployed release satisfied each required contract.
+/// The compatibility read named a release the catalog does not hold. Hosts
+/// find it in the error chain and answer not found.
+#[derive(Debug, thiserror::Error)]
+#[error("release {release} is not published")]
+pub struct ReleaseNotPublished {
+    release: String,
+}
+
 pub async fn report_outcome(
     ctx: &mut crate::client::Ctx,
     environment: &str,
@@ -1298,7 +1306,9 @@ pub(crate) async fn report_eval(
     let object = ctx
         .get(&release)
         .await?
-        .context("compatibility release not found")?;
+        .ok_or_else(|| ReleaseNotPublished {
+            release: release.clone(),
+        })?;
     let raw = object
         .properties
         .get("manifest")

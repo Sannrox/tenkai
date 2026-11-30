@@ -337,6 +337,13 @@ pub async fn product_owner(ctx: &mut Ctx, product: &str) -> Result<Option<OwnerV
     }
 }
 
+/// Refuses a product the catalog does not hold, so reads that would answer
+/// empty for it can answer not found instead.
+pub async fn require_product(ctx: &mut Ctx, product: &str) -> Result<()> {
+    validate_identifier("product", product)?;
+    load_product(ctx, product).await.map(drop)
+}
+
 /// The product's endpoints, attributed to the product.
 pub async fn list_product_webhooks(ctx: &mut Ctx, product: &str) -> Result<Vec<WebhookEndpoint>> {
     validate_identifier("product", product)?;
@@ -446,8 +453,19 @@ async fn load_product(ctx: &mut Ctx, product: &str) -> Result<Object> {
     match ctx.get(&product_id(product)).await? {
         Some(object) if object.kind == KIND_PRODUCT && object.namespace == NS => Ok(object),
         Some(_) => bail!("product {product} is not a product"),
-        None => bail!("product {product} is not in the catalog"),
+        None => Err(ProductNotInCatalog {
+            product: product.to_owned(),
+        }
+        .into()),
     }
+}
+
+/// No product of that name is in the catalog. Hosts find it in the error
+/// chain and answer not found.
+#[derive(Debug, thiserror::Error)]
+#[error("product {product} is not in the catalog")]
+pub struct ProductNotInCatalog {
+    product: String,
 }
 
 #[cfg(test)]
