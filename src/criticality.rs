@@ -455,16 +455,7 @@ impl DerivedStatement {
 }
 
 fn validate_assignment_name(assignment: &DerivedAssignment) -> Result<()> {
-    let label = assignment.kind.as_str();
-    let mut chars = assignment.name.chars();
-    if !matches!(chars.next(), Some(first) if first.is_ascii_alphanumeric())
-        || !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '+'))
-    {
-        bail!(
-            "{label} must start with an ASCII letter or digit and contain only letters, digits, '.', '_', '-', or '+'"
-        );
-    }
-    Ok(())
+    crate::ontology::validate_identifier(assignment.kind.as_str(), &assignment.name)
 }
 
 fn validate_key_id_shape(value: &str) -> Result<()> {
