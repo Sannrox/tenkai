@@ -1062,10 +1062,24 @@ impl ManagementOperations {
             "software compatibility",
         )?;
         let mut ctx = self.application_ctx()?;
+        crate::environment::environment(&mut ctx, environment)
+            .await
+            .map_err(map_environment_error)?;
         crate::software_compatibility::report_outcome(&mut ctx, environment, release)
             .await
-            .map_err(|_| {
-                ManagementError::Unavailable("software compatibility preflight unavailable".into())
+            .map_err(|error| {
+                let not_published = error
+                    .chain()
+                    .any(|cause| cause.is::<crate::software_compatibility::ReleaseNotPublished>());
+                if not_published {
+                    ManagementError::NotFound(format!("{error:#}"))
+                } else if is_invalid_identifier(&error) {
+                    ManagementError::BadRequest(format!("{error:#}"))
+                } else {
+                    ManagementError::Unavailable(
+                        "software compatibility preflight unavailable".into(),
+                    )
+                }
             })
     }
 
@@ -2049,6 +2063,9 @@ impl ManagementOperations {
         Self::require_capability(&context, DeliveryCapability::Read)?;
         self.require_environment_grant(credential, &context, None, "recall")?;
         let mut ctx = self.catalog_ctx(&context)?;
+        crate::owner::require_product(&mut ctx, product)
+            .await
+            .map_err(map_product_lookup_error)?;
         crate::catalog::list_recall_ranges(&mut ctx, product)
             .await
             .map_err(map_catalog_error)
@@ -2607,6 +2624,9 @@ impl ManagementOperations {
         Self::require_capability(&context, DeliveryCapability::Read)?;
         Self::require_product_grant(&context, product)?;
         let mut ctx = self.catalog_ctx(&context)?;
+        crate::owner::require_product(&mut ctx, product)
+            .await
+            .map_err(map_product_lookup_error)?;
         let owner = crate::owner::product_owner(&mut ctx, product)
             .await
             .map_err(internal)?;
@@ -5267,6 +5287,18 @@ fn internal(error: anyhow::Error) -> ManagementError {
         ManagementError::BadRequest(message)
     } else {
         ManagementError::Internal(message)
+    }
+}
+
+/// A product read on a name the catalog does not hold is not found.
+fn map_product_lookup_error(error: anyhow::Error) -> ManagementError {
+    if error
+        .chain()
+        .any(|cause| cause.is::<crate::owner::ProductNotInCatalog>())
+    {
+        ManagementError::NotFound(format!("{error:#}"))
+    } else {
+        internal(error)
     }
 }
 
