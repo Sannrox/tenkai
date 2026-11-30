@@ -15,7 +15,9 @@ async fn get(app: &Router, path: &str) -> StatusCode {
 }
 
 /// An unknown environment, release, or product is a missing resource (404),
-/// not an empty answer or an outage; a known one still reads (#1596).
+/// not an empty answer or an outage; a known one still reads (#1596). A release
+/// spec that is neither `product@version` nor a release id is a bad request
+/// (#1604).
 #[tokio::test]
 async fn unknown_compatibility_and_product_reads_are_not_found() {
     let root = std::env::temp_dir().join(format!(
@@ -47,6 +49,10 @@ async fn unknown_compatibility_and_product_reads_are_not_found() {
         (
             "/v1/environments/nope/compatibility/api@1.0.0",
             StatusCode::NOT_FOUND,
+        ),
+        (
+            "/v1/environments/prod/compatibility/api",
+            StatusCode::BAD_REQUEST,
         ),
         ("/v1/products/nope/owner", StatusCode::NOT_FOUND),
         ("/v1/products/nope/recall-ranges", StatusCode::NOT_FOUND),
