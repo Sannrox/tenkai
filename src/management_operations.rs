@@ -44,7 +44,7 @@ use crate::management_lifecycle::{
     DeliveryFreezeRequest, DeliveryHoldRequest, ExposureGraceRequest, ExposureWaiverClearRequest,
     ExposureWaiverRequest, ManagementLifecycleOperation, ManagementLifecycleResult, PlanRequest,
     PromoteRequest, PublishRequest, RecallRequest, ReleaseLabelRequest, RetryFailedTargetRequest,
-    RollbackRequest, StartRequest, StopRequest, SubscribeRequest,
+    RollbackRequest, StartRequest, StopRequest, SubscribeRequest, WithdrawRequest,
 };
 use crate::observed_runtime::EnvironmentRuntimeReport;
 use crate::package_migration::{
@@ -4515,6 +4515,48 @@ impl ManagementOperations {
         Ok(result)
     }
 
+    /// Withdraw a plan that has not started (#1606). A new withdrawal is
+    /// audited; repeating one returns the same plan and audits nothing.
+    pub async fn withdraw_plan(
+        &self,
+        credential: &CredentialMaterial,
+        plan_id: &str,
+        request: WithdrawRequest,
+    ) -> Result<ManagementLifecycleResult, ManagementError> {
+        let context = self.authenticate(credential)?;
+        self.refuse_agent(&context, "plan.withdraw")?;
+        Self::require_capability(&context, DeliveryCapability::Management)?;
+        management_lifecycle::admit_withdraw(
+            &request,
+            plan_id,
+            context.principal.kind,
+            self.granted_environment(credential, &context),
+        )
+        .map_err(map_lifecycle_error)?;
+        self.require_environment_visible(&context, &request.environment)
+            .await?;
+        let actor = &context.audit_principal();
+        let mut ctx = self.catalog_ctx(&context)?;
+        let withdrawal = crate::plan_withdrawal::withdraw_with_claims(
+            &mut ctx,
+            &*self.store,
+            &request.environment,
+            plan_id,
+            actor,
+            &request.reason,
+        )
+        .await
+        .map_err(map_plan_lifecycle_error)?;
+        if withdrawal.newly_withdrawn {
+            self.audit(actor, "plan.withdraw.completed")?;
+        }
+        Ok(ManagementLifecycleResult::new(
+            ManagementLifecycleOperation::Withdraw,
+            format!("plan {plan_id} {}", withdrawal.plan.status_detail),
+            Some(withdrawal.plan.id),
+        ))
+    }
+
     pub async fn cancel_apply(
         &self,
         credential: &CredentialMaterial,
@@ -5164,6 +5206,12 @@ fn map_plan_lifecycle_error(error: anyhow::Error) -> ManagementError {
         };
     }
     let message = format!("{error:#}");
+    if error.chain().any(|cause| {
+        cause.is::<crate::plan_withdrawal::PlanWithdrawn>()
+            || cause.is::<crate::plan_withdrawal::PlanNotWithdrawable>()
+    }) {
+        return ManagementError::Conflict(message);
+    }
     if error
         .chain()
         .any(|cause| cause.is::<crate::plan::PlanNotFound>())

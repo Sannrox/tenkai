@@ -424,6 +424,32 @@ fn status_without_target_or_env_stays_unspecified() {
 }
 
 #[test]
+fn parses_plan_withdraw_with_env_and_reason() {
+    let cli = Cli::try_parse_from([
+        "tenkaictl",
+        "plan",
+        "withdraw",
+        "tenkai:plan:prod:1:c",
+        "--env",
+        "prod",
+        "--reason",
+        "created by mistake",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Command::Plan {
+            command: Some(PlanCommand::Withdraw {
+                ref plan_id,
+                ref env,
+                ref reason,
+            }),
+            ..
+        } if plan_id == "tenkai:plan:prod:1:c" && env == "prod" && reason == "created by mistake"
+    ));
+}
+
+#[test]
 fn parses_apply_cancel_env_and_reason() {
     let cli = Cli::try_parse_from([
         "tenkaictl",

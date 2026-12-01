@@ -830,6 +830,7 @@ pub async fn collect_envelope(
     roots: &TrustRoots,
     now: i64,
 ) -> Result<CollectedApproval> {
+    crate::plan_withdrawal::refuse_withdrawn(plan)?;
     let evidence = verify_envelope(plan, envelope, roots, now, envelope.statement.skip_gates)?;
     let signer = roots.signer(TrustRootKind::PlanApproval, &envelope.key_id)?;
     let object = Object {

@@ -314,6 +314,28 @@ pub(super) async fn approve_plan(
     )
 }
 
+pub(super) async fn withdraw_plan(
+    State(state): State<Arc<AppState>>,
+    Path(plan_id): Path<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let credential = match require_management(&headers) {
+        Ok(credential) => credential,
+        Err(error) => return *error,
+    };
+    let request = match parse_management_json(&body) {
+        Ok(request) => request,
+        Err(error) => return *error,
+    };
+    manage_result(
+        state
+            .management
+            .withdraw_plan(&credential, &plan_id, request)
+            .await,
+    )
+}
+
 /// Query of `POST /v1/plans/{plan}/apply`. `steps=true` asks for one
 /// result per step (#1076); a server that predates it ignores the query and
 /// answers with the message alone.

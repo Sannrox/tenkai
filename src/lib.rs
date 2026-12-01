@@ -278,6 +278,7 @@ pub use tenkai_keys::pkcs11 as pkcs11_provider;
 pub mod plan;
 pub mod plan_approval;
 pub mod plan_priors;
+pub mod plan_withdrawal;
 pub mod preview;
 mod product_kind;
 pub mod provider_event;

@@ -143,7 +143,7 @@ pub(crate) fn command_name(command: &Command, target: Target) -> Option<CommandN
         Command::Publish { .. } => CommandName::Publish,
         Command::Promote { .. } => CommandName::Promote,
         Command::Plan {
-            command: Some(PlanCommand::Show { .. }),
+            command: Some(PlanCommand::Show { .. } | PlanCommand::Withdraw { .. }),
             ..
         } => return None,
         Command::Plan { .. } => CommandName::Plan,

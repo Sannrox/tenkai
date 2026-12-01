@@ -10900,6 +10900,33 @@
         "apply.rolled_back"
       ],
       "type": "string"
+    },
+    "WithdrawRequest": {
+      "additionalProperties": false,
+      "description": "Withdraw a plan that has not started, with the reason its status\nrecords (#1606). It names no fencing generation: the plan's state and the\nenvironment lease guard it, and a repeat returns the same outcome.",
+      "properties": {
+        "environment": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "operation",
+        "environment",
+        "reason"
+      ],
+      "type": "object"
     }
   },
   "$id": "tenkai.http.v1",
@@ -12465,6 +12492,17 @@
       "path": "/v1/plans/{plan_id}/apply",
       "request": {
         "$ref": "#/$defs/ApplyRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/ManagementLifecycleResult"
+      }
+    },
+    {
+      "auth": "management",
+      "method": "POST",
+      "path": "/v1/plans/{plan_id}/withdraw",
+      "request": {
+        "$ref": "#/$defs/WithdrawRequest"
       },
       "response": {
         "$ref": "#/$defs/ManagementLifecycleResult"

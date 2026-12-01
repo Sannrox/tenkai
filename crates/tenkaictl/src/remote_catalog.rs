@@ -293,6 +293,19 @@ pub(crate) async fn run(
             anyhow::bail!("plan show is available with --target embedded")
         }
         Command::Plan {
+            command:
+                Some(crate::args::PlanCommand::Withdraw {
+                    plan_id,
+                    env,
+                    reason,
+                }),
+            ..
+        } => {
+            let result = client.withdraw_plan(&plan_id, &env, &reason).await?;
+            println!("{}", result.message);
+            Ok(())
+        }
+        Command::Plan {
             env,
             generation,
             recalled_upgrade_reason,

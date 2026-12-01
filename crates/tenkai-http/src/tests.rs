@@ -27,6 +27,7 @@ mod package_migration_closed;
 mod package_migration_preview;
 mod package_migration_scope;
 mod plan_target_changes;
+mod plan_withdrawal;
 mod preview;
 mod query_rejection;
 mod recall;

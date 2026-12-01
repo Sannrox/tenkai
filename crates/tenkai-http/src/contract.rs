@@ -51,7 +51,7 @@ use tenkai::management_lifecycle::{
     RecallRangeExcludeRequest, RecallRangeRequest, RecallRequest, RecallWidenRequest,
     ReconcileDeploymentRequest, ReleaseLabelRequest, RetireEnvironmentRequest,
     RetryFailedTargetRequest, RollbackRequest, StartRequest, StopRequest, SubscribeRequest,
-    UnsubscribeRequest,
+    UnsubscribeRequest, WithdrawRequest,
 };
 use tenkai::observed_runtime::EnvironmentRuntimeReport;
 use tenkai::offline_import::{ImportJob, ImportJobList, ImportRequest, StagedBundle};
@@ -1168,6 +1168,13 @@ pub fn http_contract() -> Value {
             path: "/v1/plans/{plan_id}/apply",
             auth: Auth::Management,
             request: Some(schema::<ApplyRequest>(&mut g)),
+            response: lifecycle.clone(),
+        },
+        Route {
+            method: "POST",
+            path: "/v1/plans/{plan_id}/withdraw",
+            auth: Auth::Management,
+            request: Some(schema::<WithdrawRequest>(&mut g)),
             response: lifecycle.clone(),
         },
         Route {

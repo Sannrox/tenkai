@@ -579,6 +579,29 @@ impl RemoteClient {
         .await
     }
 
+    /// Withdraw a plan that has not started (#1606). A server that predates
+    /// the route answers 404 or 405.
+    pub async fn withdraw_plan(
+        &self,
+        plan_id: &str,
+        environment: &str,
+        reason: &str,
+    ) -> anyhow::Result<tenkai::management_lifecycle::ManagementLifecycleResult> {
+        self.lifecycle_result(
+            reqwest::Method::POST,
+            &format!("/v1/plans/{}/withdraw", encode_path_segment(plan_id)),
+            Some(&tenkai::management_lifecycle::WithdrawRequest {
+                version: tenkai::management_lifecycle::MANAGEMENT_LIFECYCLE_API_VERSION,
+                operation: tenkai::management_lifecycle::ManagementLifecycleOperation::Withdraw
+                    .as_str()
+                    .into(),
+                environment: environment.to_string(),
+                reason: reason.to_string(),
+            }),
+        )
+        .await
+    }
+
     pub async fn environment_hold(
         &self,
         environment: &str,

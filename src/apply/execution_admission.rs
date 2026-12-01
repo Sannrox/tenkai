@@ -99,16 +99,43 @@ pub(crate) fn recall_retirement_release(detail: &str) -> Option<&str> {
 /// environment lease so it never races a start; true when this call failed
 /// it. A live apply keeps the lease; the plan is then left for a later tick.
 pub(crate) async fn retire_recalled(ctx: &mut Ctx, plan: &Plan, detail: &str) -> Result<bool> {
-    let owner = format!("recall-retire:{}", crate::now_millis());
-    let lease = match claim_environment(ctx, &plan.environment, &owner).await {
+    Ok(matches!(
+        retire_before_start(ctx, &plan.environment, &plan.id, "recall-retire", detail).await?,
+        BeforeStart::Retired(_)
+    ))
+}
+
+/// What [`retire_before_start`] found.
+#[derive(Debug)]
+pub(crate) enum BeforeStart {
+    /// The plan was queued and is failed now, with the given detail.
+    Retired(Plan),
+    /// The plan was no longer queued; it is returned as stored.
+    NotQueued(Plan),
+    /// An apply holds the environment lease, so nothing was read or written.
+    ApplyInProgress,
+}
+
+/// Fail queued plan `plan_id` of `environment` with `detail`, under the
+/// environment lease so it never races a start. Recall retirement (#1571)
+/// and operator withdrawal (#1606) use it. `owner` names the lease holder.
+pub(crate) async fn retire_before_start(
+    ctx: &mut Ctx,
+    environment: &str,
+    plan_id: &str,
+    owner: &str,
+    detail: &str,
+) -> Result<BeforeStart> {
+    let owner = format!("{owner}:{}", crate::now_millis());
+    let lease = match claim_environment(ctx, environment, &owner).await {
         Ok(lease) => lease,
-        Err(error) if is_apply_in_progress(&error) => return Ok(false),
+        Err(error) if is_apply_in_progress(&error) => return Ok(BeforeStart::ApplyInProgress),
         Err(error) => return Err(error),
     };
     let retired = async {
-        let mut stored = crate::plan::load(ctx, &plan.id).await?;
+        let mut stored = crate::plan::load(ctx, plan_id).await?;
         if !matches!(stored.state, PlanState::Computed | PlanState::Blocked) {
-            return Ok(false);
+            return Ok(BeforeStart::NotQueued(stored));
         }
         crate::plan::transition(
             ctx,
@@ -123,7 +150,7 @@ pub(crate) async fn retire_recalled(ctx: &mut Ctx, plan: &Plan, detail: &str) ->
             },
         )
         .await?;
-        Ok(true)
+        Ok(BeforeStart::Retired(stored))
     }
     .await;
     match (retired, release_environment(ctx, &lease).await) {
