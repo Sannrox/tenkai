@@ -56,7 +56,7 @@ use super::lifecycle::{
     set_channel_recall_rule, set_environment_failure_threshold, set_environment_hold,
     set_exposure_waiver, set_product_criticality, set_product_owner, set_product_webhook,
     set_release_label, software_compatibility_report, start_environment, stop_environment,
-    subscribe_environment, unsubscribe_environment, widen_recall,
+    subscribe_environment, unsubscribe_environment, widen_recall, withdraw_plan,
 };
 use super::package_migration::{
     apply_package_migration, package_migration_status, preview_package_migration,
@@ -478,6 +478,7 @@ pub fn router(
         .route("/v1/plans/{plan_id}/approvals", get(plan_approvals))
         .route("/v1/plans/{plan_id}/approve", post(approve_plan))
         .route("/v1/plans/{plan_id}/apply", post(apply_plan))
+        .route("/v1/plans/{plan_id}/withdraw", post(withdraw_plan))
         .route(
             "/v1/environments/{environment}/apply/cancel",
             post(cancel_apply),

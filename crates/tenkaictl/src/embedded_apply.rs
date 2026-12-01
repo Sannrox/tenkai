@@ -30,6 +30,26 @@ pub(crate) async fn run(
             crate::output::print_plan(&stored)?;
         }
         Command::Plan {
+            command:
+                Some(PlanCommand::Withdraw {
+                    plan_id,
+                    env,
+                    reason,
+                }),
+            ..
+        } => {
+            let actor = crate::authorization::embedded_management_actor()?;
+            let withdrawal = tenkai::plan_withdrawal::withdraw(
+                ctx,
+                &env,
+                &plan_id,
+                actor.principal_id(),
+                &reason,
+            )
+            .await?;
+            println!("plan {plan_id} {}", withdrawal.plan.status_detail);
+        }
+        Command::Plan {
             command: None,
             env,
             recalled_upgrade_reason,

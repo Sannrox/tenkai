@@ -933,6 +933,16 @@ pub(crate) enum SpokeStandbyCommand {
 pub(crate) enum PlanCommand {
     /// Show a stored plan's approval brief, then its steps.
     Show { plan_id: String },
+    /// Withdraw a plan that has not started, so it can no longer be approved or applied.
+    Withdraw {
+        plan_id: String,
+        /// Environment the plan belongs to.
+        #[arg(long, env = "TENKAI_ENVIRONMENT")]
+        env: String,
+        /// Why the plan is withdrawn; its status records it.
+        #[arg(long)]
+        reason: String,
+    },
 }
 
 #[derive(Subcommand)]

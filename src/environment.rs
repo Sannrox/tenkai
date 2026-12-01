@@ -4673,6 +4673,9 @@ fn operator_safe_status_detail(plan: &Plan) -> String {
             Some(release) => {
                 format!("retired before start: would install recalled release {release}")
             }
+            // A withdrawal shows who withdrew it, when, and the one-line
+            // reason they gave (#1606).
+            None if crate::plan_withdrawal::is_withdrawn(plan) => plan.status_detail.clone(),
             None => "plan execution failed; inspect authorized Tenkai audit evidence".into(),
         },
         PlanState::Succeeded if plan.steps.is_empty() => crate::plan::NO_OP_STATUS_DETAIL.into(),

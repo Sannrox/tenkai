@@ -141,6 +141,7 @@ async fn execute_with_options_inner(
 ) -> Result<Vec<Outcome>> {
     let emergency_reason = start_admission::validate_emergency_override(options.emergency_reason)?;
     let mut stored_plan = plan::load(ctx, plan_id).await?;
+    crate::plan_withdrawal::refuse_withdrawn(&stored_plan)?;
     if !matches!(stored_plan.state, PlanState::Computed | PlanState::Blocked) {
         bail!(
             "plan {} is {}, only computed or blocked plans can be applied",

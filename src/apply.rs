@@ -30,8 +30,8 @@ pub use cancel::{
     CancelApplyReport, ROLLBACK_REASON as ROLLBACK_HOLD_REASON, request as cancel_apply,
 };
 pub(crate) use execution_admission::{
-    CandidateAdmission, classify_candidate, recall_retirement_release, retire_if_recalled,
-    retire_recalled,
+    BeforeStart, CandidateAdmission, classify_candidate, recall_retirement_release,
+    retire_before_start, retire_if_recalled, retire_recalled,
 };
 pub(crate) use execution_lease::{
     ENVIRONMENT_LEASE_NAMESPACE, EnvironmentLease, claim_environment,

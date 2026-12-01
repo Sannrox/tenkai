@@ -147,6 +147,7 @@ pub enum ManagementLifecycleOperation {
     Reconcile,
     Preview,
     ClosePreview,
+    Withdraw,
 }
 
 impl ManagementLifecycleOperation {
@@ -191,6 +192,7 @@ impl ManagementLifecycleOperation {
             Self::Reconcile => "reconcile",
             Self::Preview => "preview",
             Self::ClosePreview => "close_preview",
+            Self::Withdraw => "withdraw",
         }
     }
 
@@ -322,6 +324,7 @@ pub fn parse_management_lifecycle_operation(name: &str) -> Result<ManagementLife
         "reconcile" => Ok(ManagementLifecycleOperation::Reconcile),
         "preview" => Ok(ManagementLifecycleOperation::Preview),
         "close_preview" => Ok(ManagementLifecycleOperation::ClosePreview),
+        "withdraw" => Ok(ManagementLifecycleOperation::Withdraw),
         other => bail!("unknown management lifecycle operation {other:?}"),
     }
 }
@@ -862,6 +865,18 @@ pub struct RollbackRequest {
     pub product: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_reason: Option<String>,
+}
+
+/// Withdraw a plan that has not started, with the reason its status
+/// records (#1606). It names no fencing generation: the plan's state and the
+/// environment lease guard it, and a repeat returns the same outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WithdrawRequest {
+    pub version: u32,
+    pub operation: String,
+    pub environment: String,
+    pub reason: String,
 }
 
 /// Plan a stop of a deployed instance, keeping its subscription (#1067).
@@ -1654,6 +1669,30 @@ pub fn admit_apply(
         granted_environment,
     )?;
     require_approval_files(&request.approval, &request.trust_roots)?;
+    Ok(admitted)
+}
+
+pub fn admit_withdraw(
+    request: &WithdrawRequest,
+    path_plan_id: &str,
+    kind: PrincipalKind,
+    granted_environment: Option<&str>,
+) -> Result<AdmittedManagementLifecycle> {
+    require_plan_id(path_plan_id)?;
+    if request.reason.trim().is_empty() {
+        bail!("withdraw reason must not be empty");
+    }
+    let admitted = admit_management_lifecycle(
+        &ManagementLifecycleEnvelope {
+            version: request.version,
+            operation: request.operation.clone(),
+            environment: Some(request.environment.clone()),
+            expected_generation: None,
+        },
+        kind,
+        granted_environment,
+    )?;
+    require_route_operation(admitted.operation, ManagementLifecycleOperation::Withdraw)?;
     Ok(admitted)
 }
 
