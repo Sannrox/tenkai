@@ -64,3 +64,4 @@
 - [0062 — Atomic catalog actions](0062-atomic-catalog-actions.md) (§4 obsolete; remote path retired by 0064)
 - [0063 — Change-driven reconcile ticks](0063-change-driven-reconcile-ticks.md)
 - [0064 — Tenkai stands alone](0064-tenkai-stands-alone.md)
+- [0065 — Model the hub writer lease; do not simulate the reconcile tick](0065-model-the-hub-writer-lease.md) (Proposed)
