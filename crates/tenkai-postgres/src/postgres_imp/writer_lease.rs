@@ -47,19 +47,48 @@ impl Inner {
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let Some(fence) = self.fence.get() else {
-            return self.with_schema(schema, f);
+            return self.with_unfenced_schema(schema, f);
         };
         match fence.role() {
             WriterRole::Standby => Err(StoreError::NotActiveWriter(
                 "this replica is a standby".into(),
             )),
-            WriterRole::Leader { holder, generation } => self.with_schema(schema, move |tx| {
-                tx.batch_execute(LEASE_IDLE_LIMIT).map_err(pg)?;
-                let out = f(tx)?;
-                require_writer(tx, &holder, generation)?;
-                Ok(out)
-            }),
+            WriterRole::Leader { holder, generation } => {
+                self.with_unfenced_schema(schema, move |tx| {
+                    tx.batch_execute(LEASE_IDLE_LIMIT).map_err(pg)?;
+                    let out = f(tx)?;
+                    require_writer(tx, &holder, generation)?;
+                    Ok(out)
+                })
+            }
         }
+    }
+
+    /// A writable transaction that skips the fence. Private to this module,
+    /// so only the writes that are unfenced by design can reach it: the
+    /// fenced path itself, the lease, and replica check-in (#1619). The
+    /// other unfenced writes take the connection directly and are not
+    /// stopped by the compiler: global and tenant schema migration, the
+    /// tenant schema owner record when a schema opens, and the delivery
+    /// conformance cleanup.
+    fn with_unfenced_schema<T: Send + 'static>(
+        &self,
+        schema: &str,
+        f: impl FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let schema = schema.to_owned();
+        self.worker.run(
+            move |client| {
+                let mut tx = client.transaction().map_err(pg)?;
+                // Identifier is sanitized by tenant_schema_name (alnum + underscore only).
+                tx.batch_execute(&format!("SET LOCAL search_path TO {schema}, public"))
+                    .map_err(pg)?;
+                let out = f(&mut tx)?;
+                tx.commit().map_err(pg)?;
+                Ok(out)
+            },
+            StoreError::Postgres("postgres operation panicked or the worker stopped".into()),
+        )
     }
 
     /// Take the lease for `holder`, or renew it, for `ttl_ms`. A live lease
@@ -75,7 +104,7 @@ impl Inner {
         // A renewal that cannot finish within a third of the lease fails, so
         // the replica turns standby instead of waiting on a lock.
         let timeout_ms = (ttl_ms / 3).max(1);
-        self.with_schema("public", move |tx| {
+        self.with_unfenced_schema("public", move |tx| {
             bound_lease_transaction(tx, timeout_ms)?;
             let row = tx
                 .query_opt(
@@ -136,7 +165,7 @@ impl Inner {
     /// take over without waiting for expiry. The generation stays.
     pub fn release_writer_lease(&self, holder: &str) -> Result<()> {
         let holder = holder.to_owned();
-        self.with_schema("public", move |tx| {
+        self.with_unfenced_schema("public", move |tx| {
             bound_lease_transaction(tx, 5_000)?;
             tx.execute(
                 &format!(
@@ -169,7 +198,7 @@ impl Inner {
             engines.map(str::to_owned),
             version.to_owned(),
         );
-        self.with_schema("public", move |tx| {
+        self.with_unfenced_schema("public", move |tx| {
             bound_lease_transaction(tx, 5_000)?;
             tx.execute(
                 &format!(

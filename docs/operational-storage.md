@@ -55,7 +55,7 @@ Every catalog write (create, put, delete, link, unlink) also appends
 SQLite and in each tenant PostgreSQL schema; a link logs both endpoints. The
 reconciler reads it to evaluate only touched environments. Rows older than
 24 hours (`CATALOG_WRITE_RETENTION_MS`) are pruned hourly through the
-`recorded_at` index. The table is created on open and is not recovery
+`recorded_at` index; on a PostgreSQL hub only the writer-lease holder prunes. The table is created on open and is not recovery
 material: losing it costs one full tick
 ([ADR 0063](decisions/0063-change-driven-reconcile-ticks.md)).
 

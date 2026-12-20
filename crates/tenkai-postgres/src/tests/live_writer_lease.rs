@@ -81,6 +81,7 @@ impl Drop for ScratchDatabase {
 
 /// A replica: its own store connection, fenced on its own lease.
 struct Replica {
+    store: PostgresTenantOperationalStore,
     hub: PostgresTenantPartition,
     lease: PostgresHubWriterLease,
     fence: Arc<WriterFence>,
@@ -94,6 +95,7 @@ fn replica(config: &PostgresTenantConfig, holder: &str, ttl_ms: i64) -> Replica 
         hub: store.hub_partition().expect("hub"),
         lease: PostgresHubWriterLease::open(config, holder, ttl_ms, fence.clone()).expect("lease"),
         fence,
+        store,
     }
 }
 
@@ -196,6 +198,92 @@ fn live_one_hub_leads_and_a_stale_generation_cannot_write_after_takeover() {
     a.hub
         .append_audit(&audit(&format!("a5-{suffix}")))
         .expect("the store reconnects");
+    a.lease.release().expect("release");
+    drop((a, b));
+    drop(scratch);
+}
+
+/// #1619: only the fenced path writes. A plain store transaction is
+/// read-only, so a write placed there is refused by the database, and
+/// pruning the write log is fenced: the standby's prune is refused and
+/// leaves the rows, the leader's deletes them.
+#[cfg(feature = "postgres")]
+#[test]
+#[ignore = "requires Postgres; set TENKAI_POSTGRES_URL and cargo test --features postgres -- --ignored"]
+fn live_only_the_fenced_path_writes_and_a_standby_cannot_prune() {
+    use tenkai::pb::record::Object;
+    use tenkai::storage::CatalogGraph;
+
+    let scratch = ScratchDatabase::create();
+    let config = PostgresTenantConfig::new(scratch.url.clone()).expect("scratch config");
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let a = replica(&config, &format!("hub-a-{suffix}"), 15_000);
+    let b = replica(&config, &format!("hub-b-{suffix}"), 15_000);
+    assert!(matches!(
+        a.lease.renew().expect("a"),
+        WriterRole::Leader { .. }
+    ));
+    assert_eq!(b.lease.renew().expect("b"), WriterRole::Standby);
+
+    let refused = a.store.inner.with_schema("public", |tx| {
+        tx.execute(
+            "INSERT INTO tenkai_hub_replicas (holder, executors, version, checked_in_at)
+             VALUES ('unfenced', '', 'test', 0)",
+            &[],
+        )
+        .map_err(super::super::postgres_imp::pg)
+    });
+    assert!(
+        matches!(&refused, Err(StoreError::Postgres(detail)) if detail.contains("read-only")),
+        "{refused:?}"
+    );
+
+    // Switching the mode back inside the closure does not let a write
+    // commit: the transaction that wrote is rolled back.
+    let reopened = a.store.inner.with_schema("public", |tx| {
+        tx.batch_execute(
+            "SET TRANSACTION READ WRITE;
+             INSERT INTO tenkai_hub_replicas (holder, executors, version, checked_in_at)
+             VALUES ('unfenced', '', 'test', 0);
+             SET TRANSACTION READ ONLY",
+        )
+        .map_err(super::super::postgres_imp::pg)
+    });
+    assert!(
+        matches!(&reopened, Err(StoreError::InvalidData { detail, .. }) if detail.contains("wrote")),
+        "{reopened:?}"
+    );
+    let (replicas, _) = a.store.inner.hub_replicas(i64::MAX).expect("replicas");
+    assert!(replicas.iter().all(|replica| replica.id != "unfenced"));
+
+    let tenant = Some("prune");
+    let object = Object {
+        id: "tenkai:conformance:pruned".into(),
+        kind: "tenkai.conformance".into(),
+        name: "pruned".into(),
+        ..Object::default()
+    };
+    a.store.create(tenant, object).expect("the leader writes");
+    let logged = |replica: &Replica| replica.store.writes_after(tenant, 0, 10).expect("read");
+    assert_eq!(logged(&a).len(), 1);
+    let past_every_row = i64::MAX;
+    let standby = b
+        .store
+        .prune_writes(tenant, past_every_row)
+        .expect_err("a standby cannot prune");
+    assert!(
+        matches!(
+            standby.downcast_ref::<StoreError>(),
+            Some(StoreError::NotActiveWriter(_))
+        ),
+        "{standby:?}"
+    );
+    assert_eq!(logged(&b).len(), 1, "the standby's prune deleted nothing");
+    a.store
+        .prune_writes(tenant, past_every_row)
+        .expect("the leader prunes");
+    assert!(logged(&a).is_empty());
+
     a.lease.release().expect("release");
     drop((a, b));
     drop(scratch);

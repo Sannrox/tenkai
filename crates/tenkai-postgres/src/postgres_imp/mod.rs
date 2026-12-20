@@ -207,6 +207,11 @@ pub(crate) use leases::{lock_lease, require_lease, require_plan_environment};
 pub(crate) use schema::{PROPERTY_LOOKUP_PREFIX_CHARS, migrate_tenant_schema};
 
 impl Inner {
+    /// Run `f` in a read-only transaction on `schema` (#1619). The database
+    /// refuses any write `f` attempts, so an authoritative write cannot skip
+    /// the writer fence: writes go through [`Inner::with_writer_schema`].
+    /// A transaction that `f` made writable and wrote in is rolled back, not
+    /// committed.
     pub(crate) fn with_schema<T: Send + 'static>(
         &self,
         schema: &str,
@@ -215,11 +220,29 @@ impl Inner {
         let schema = schema.to_owned();
         self.worker.run(
             move |client| {
-                let mut tx = client.transaction().map_err(pg)?;
+                let mut tx = client
+                    .build_transaction()
+                    .read_only(true)
+                    .start()
+                    .map_err(pg)?;
                 // Identifier is sanitized by tenant_schema_name (alnum + underscore only).
                 tx.batch_execute(&format!("SET LOCAL search_path TO {schema}, public"))
                     .map_err(pg)?;
                 let out = f(&mut tx)?;
+                // A transaction gets an id on its first write, so this
+                // catches a write even when `f` reset the mode afterwards.
+                let wrote: bool = tx
+                    .query_one("SELECT txid_current_if_assigned() IS NOT NULL", &[])
+                    .map_err(pg)?
+                    .get(0);
+                if wrote {
+                    return Err(StoreError::InvalidData {
+                        kind: "store transaction",
+                        detail: "a read-only store transaction wrote; rolled back, \
+                                 write through the writer fence"
+                            .into(),
+                    });
+                }
                 tx.commit().map_err(pg)?;
                 Ok(out)
             },
