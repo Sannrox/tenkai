@@ -9,6 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -348,18 +349,16 @@ pub(crate) async fn complete_runtime_work(
             .await?;
             environment_object = Some(object);
         }
-        if environment_object.is_none() {
-            environment_object = Some(
+        let object = match &mut environment_object {
+            Some(object) => object,
+            None => environment_object.insert(
                 ctx.get(&crate::ontology::env_id(environment))
                     .await?
                     .ok_or_else(|| {
                         anyhow::anyhow!("environment {environment} disappeared during completion")
                     })?,
-            );
-        }
-        let object = environment_object
-            .as_mut()
-            .expect("completion loads the environment");
+            ),
+        };
         if !completion.succeeded {
             let succeeded_steps = deploying
                 .iter()
@@ -636,7 +635,7 @@ pub(crate) async fn validate_runtime_completion(
             .steps
             .iter()
             .find(|step| step.id == receipt.step_id)
-            .expect("receipts cover the plan's steps");
+            .with_context(|| format!("receipt names step {} outside the plan", receipt.step_id))?;
         require_approved_wraps(environment, step, receipt)?;
     }
     let terminal = if completion.succeeded {
@@ -668,7 +667,7 @@ pub(crate) async fn validate_runtime_completion(
             .steps
             .iter()
             .find(|step| step.id == receipt.step_id)
-            .expect("receipts cover the plan's steps");
+            .with_context(|| format!("receipt names step {} outside the plan", receipt.step_id))?;
         if step.issuer.is_some() {
             let env_obj = crate::environment::environment(ctx, environment).await?;
             crate::identity_issuer::require_current(&env_obj, step)?;

@@ -803,6 +803,10 @@ pub struct WebhookDeliveryPage {
 }
 
 /// Opaque delivery-list cursor: the outbox position of the last row read.
+#[expect(
+    clippy::expect_used,
+    reason = "plain data with string keys always encodes as JSON"
+)]
 pub fn encode_delivery_cursor(position: &ProviderEventPosition) -> String {
     use base64::Engine as _;
     let json = serde_json::to_vec(position).expect("a position serializes");

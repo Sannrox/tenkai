@@ -1,5 +1,12 @@
 //! Test-only ES256 signer and JWKS helpers shared with server tests.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test support behind the test-support feature: a broken fixture fails the calling test"
+)]
+
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 

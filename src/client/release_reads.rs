@@ -61,8 +61,11 @@ impl Ctx {
 }
 
 impl ReleaseReads {
+    // A read cache of whole entries: a poisoned lock is taken over, not fatal.
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<Object>>> {
-        self.0.lock().expect("release reads lock")
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

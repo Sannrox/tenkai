@@ -85,11 +85,13 @@ impl HotSwap {
         self
     }
 
+    // The slot holds one whole Router, so a poisoned lock never guards a torn
+    // value: take it over instead of panicking.
     pub fn replace(&self, router: Router) {
         *self
             .current
             .write()
-            .expect("opening router slot is not poisoned") = router;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = router;
     }
 }
 
@@ -156,7 +158,7 @@ impl Service<Request> for HotSwap {
         let mut router = self
             .current
             .read()
-            .expect("opening router slot is not poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let unix_peer = self.unix_peer;
         if matches!(unix_peer, super::auth::UnixPeerState::Unavailable) {

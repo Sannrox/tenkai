@@ -428,6 +428,7 @@ pub(crate) fn probe(binary: &Path, args: &[&std::ffi::OsStr]) -> Result<std::pro
 
 /// [`probe`] with its own deadline, for checks that take longer than a
 /// version answer.
+#[expect(unsafe_code, reason = "killing a process group has no std API")]
 pub(crate) fn probe_within(
     binary: &Path,
     args: &[&std::ffi::OsStr],

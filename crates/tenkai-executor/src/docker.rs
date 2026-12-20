@@ -2074,6 +2074,10 @@ fn config_file_bytes(request: &SoftwareApplyRequest, file: &DockerConfigFile) ->
 /// Anchor each source component to an open directory, so renaming a source
 /// or replacing a parent with a symlink cannot redirect reads outside the root.
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "openat walks the root one component at a time; std has no descriptor-relative open"
+)]
 fn open_config_source(root: &Path, source: &str) -> Result<std::fs::File> {
     use std::os::fd::{AsRawFd as _, FromRawFd as _};
     use std::os::unix::fs::OpenOptionsExt as _;

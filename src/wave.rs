@@ -142,10 +142,9 @@ pub async fn run_wave_observe(ctx: &mut Ctx, spec: &WaveSpec) -> Result<WaveRepo
         let outcome = match plan::inspect_environment(ctx, name).await {
             Ok(report) => {
                 let row = fleet::fleet_status_from_inspects(vec![report]).environments;
-                let row = row
-                    .into_iter()
-                    .next()
-                    .expect("single inspect yields one fleet row");
+                let Some(row) = row.into_iter().next() else {
+                    bail!("inspecting {name} yielded no fleet row");
+                };
                 classify_row(name, order, &row)
             }
             Err(error) => {

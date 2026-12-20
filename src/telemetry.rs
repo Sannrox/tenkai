@@ -358,11 +358,17 @@ impl MemoryTelemetry {
     }
 
     pub fn spans(&self) -> Vec<CompletedSpan> {
-        self.spans.lock().expect("telemetry mutex").clone()
+        self.spans
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn metrics(&self) -> Vec<RecordedMetric> {
-        self.metrics.lock().expect("telemetry mutex").clone()
+        self.metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -371,7 +377,7 @@ impl Telemetry for MemoryTelemetry {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         self.open
             .lock()
-            .expect("telemetry mutex")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id, (name.into(), ids));
         SpanToken(id)
     }
@@ -380,12 +386,12 @@ impl Telemetry for MemoryTelemetry {
         let (name, ids) = self
             .open
             .lock()
-            .expect("telemetry mutex")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&token.0)
             .unwrap_or_else(|| ("tenkai.unknown".into(), SpanIds::under(None)));
         self.spans
             .lock()
-            .expect("telemetry mutex")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(CompletedSpan {
                 name,
                 ids,
@@ -397,7 +403,7 @@ impl Telemetry for MemoryTelemetry {
     fn record_metric(&self, name: &str, value: f64, attrs: &DeliveryAttributes) {
         self.metrics
             .lock()
-            .expect("telemetry mutex")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(RecordedMetric {
                 name: name.into(),
                 value,
@@ -514,7 +520,7 @@ impl Telemetry for OtlpHttpTelemetry {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         self.open
             .lock()
-            .expect("telemetry mutex")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id, SpanRecord::open(name, ids));
         SpanToken(id)
     }
@@ -523,7 +529,7 @@ impl Telemetry for OtlpHttpTelemetry {
         let mut span = self
             .open
             .lock()
-            .expect("telemetry mutex")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&token.0)
             .unwrap_or_else(|| SpanRecord::open("tenkai.unknown", SpanIds::under(None)));
         span.end_unix_nanos = unix_nanos().max(span.start_unix_nanos);
@@ -617,6 +623,8 @@ enum Installed {
 }
 
 static INSTALLED: RwLock<Installed> = RwLock::new(Installed::None);
+// Telemetry is best effort and every slot below holds whole values, so a
+// poisoned lock is taken over rather than turned into a second panic.
 static PROCESS_OPERATION: Mutex<Option<String>> = Mutex::new(None);
 
 tokio::task_local! {
@@ -626,14 +634,20 @@ tokio::task_local! {
 }
 
 pub fn bind_process_operation_id(operation_id: impl Into<String>) {
-    *PROCESS_OPERATION.lock().expect("telemetry mutex") = Some(operation_id.into());
+    *PROCESS_OPERATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(operation_id.into());
 }
 
 pub fn current_operation_id() -> Option<String> {
     if let Ok(id) = TASK_OPERATION.try_with(Clone::clone) {
         return Some(id);
     }
-    if let Some(id) = PROCESS_OPERATION.lock().expect("telemetry mutex").clone() {
+    if let Some(id) = PROCESS_OPERATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
         return Some(id);
     }
     std::env::var(OPERATION_ENV)
@@ -645,7 +659,11 @@ pub fn selected() -> Arc<dyn Telemetry> {
     if let Ok(telemetry) = TASK_TELEMETRY.try_with(Clone::clone) {
         return telemetry;
     }
-    if let Installed::Shared(telemetry) = INSTALLED.read().expect("telemetry lock").clone() {
+    if let Installed::Shared(telemetry) = INSTALLED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
         return telemetry;
     }
     if let Ok(endpoint) = std::env::var(ENDPOINT_ENV)
@@ -657,7 +675,9 @@ pub fn selected() -> Arc<dyn Telemetry> {
 }
 
 pub fn install(telemetry: Arc<dyn Telemetry>) -> InstallGuard {
-    let mut slot = INSTALLED.write().expect("telemetry lock");
+    let mut slot = INSTALLED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let previous = std::mem::replace(&mut *slot, Installed::Shared(telemetry));
     InstallGuard { previous }
 }
@@ -668,7 +688,9 @@ pub struct InstallGuard {
 
 impl Drop for InstallGuard {
     fn drop(&mut self) {
-        *INSTALLED.write().expect("telemetry lock") = self.previous.clone();
+        *INSTALLED
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = self.previous.clone();
     }
 }
 

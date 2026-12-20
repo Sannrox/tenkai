@@ -496,6 +496,10 @@ struct HarnessAssertion {
     state: String,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the harness assertion is a plain string-field struct, so JSON encoding cannot fail"
+)]
 fn encode_assertion(assertion: &HarnessAssertion) -> Vec<u8> {
     serde_json::to_vec(assertion).expect("harness assertion encodes")
 }
@@ -507,6 +511,10 @@ struct HarnessEnterpriseAuth {
     revoked_principals: Mutex<BTreeSet<String>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "conformance harness: a broken expectation fails the check run"
+)]
 impl HarnessEnterpriseAuth {
     fn new(fixture: TwoTenantFixture) -> Self {
         Self {
@@ -531,6 +539,10 @@ impl HarnessEnterpriseAuth {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "conformance harness: a broken expectation fails the check run"
+)]
 impl EnterpriseAuthExtension for HarnessEnterpriseAuth {
     fn extension_id(&self) -> &str {
         &self.fixture.extension_id
@@ -1059,6 +1071,11 @@ pub struct TenantIsolationHarness {
     enterprise_auth: Arc<HarnessEnterpriseAuth>,
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "conformance harness: a broken expectation fails the check run"
+)]
 impl TenantIsolationHarness {
     pub fn new() -> Result<Self, AuthError> {
         let fixture = TwoTenantFixture::new();

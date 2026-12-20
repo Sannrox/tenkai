@@ -166,7 +166,13 @@ async fn content(
     let Ok(metadata) = tokio::fs::metadata(&file).await else {
         return error(StatusCode::NOT_FOUND, unknown, "not in the artifact store");
     };
-    let digest = HeaderValue::from_str(reference).expect("validated digest is a header value");
+    let Ok(digest) = HeaderValue::from_str(reference) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "DIGEST_INVALID",
+            "digest is not a header value",
+        );
+    };
     let length = metadata.len();
     if manifest {
         if length > MAX_MANIFEST_BYTES {
@@ -175,16 +181,15 @@ async fn content(
         let Ok(bytes) = tokio::fs::read(&file).await else {
             return error(StatusCode::NOT_FOUND, unknown, "not in the artifact store");
         };
-        let Some(content_type) = manifest_content_type(&bytes) else {
+        let Some(content_type) = manifest_content_type(&bytes)
+            .and_then(|content_type| HeaderValue::from_str(&content_type).ok())
+        else {
             return error(StatusCode::NOT_FOUND, unknown, "not an image manifest");
         };
         return with_api_version(
             (
                 [
-                    (
-                        header::CONTENT_TYPE,
-                        HeaderValue::from_str(&content_type).expect("media type"),
-                    ),
+                    (header::CONTENT_TYPE, content_type),
                     (header::CONTENT_LENGTH, HeaderValue::from(length)),
                     (
                         header::HeaderName::from_static("docker-content-digest"),

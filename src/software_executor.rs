@@ -709,6 +709,10 @@ pub struct FakeSoftwareExecutor {
     namespaces: Mutex<Vec<crate::cluster_namespace::ClusterNamespaceApplyRequest>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake or a broken fixture fails the calling test"
+)]
 impl FakeSoftwareExecutor {
     pub fn new() -> Self {
         Self::default()
@@ -778,6 +782,10 @@ impl FakeSoftwareExecutor {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake or a broken fixture fails the calling test"
+)]
 impl SoftwareExecutor for FakeSoftwareExecutor {
     fn apply(&self, request: &SoftwareApplyRequest) -> Result<()> {
         validate_request(request)?;
@@ -930,6 +938,10 @@ impl SoftwareExecutor for FakeSoftwareExecutor {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: encoding a literal JSON value cannot fail"
+)]
 fn fake_saved_plan(destroy: bool) -> crate::provision::PreparedPlan {
     let actions = if destroy {
         vec!["delete"]

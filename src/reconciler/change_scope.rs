@@ -147,6 +147,10 @@ fn stagger(environment: &str) -> i64 {
 
 /// Read the write log since the last tick, advance the cursor, and map the
 /// rows to environments. Holds `scope` only between store reads.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state"
+)]
 pub(super) async fn touched(
     ctx: &mut Ctx,
     scope: &std::sync::Mutex<ChangeScope>,
@@ -188,6 +192,10 @@ pub(super) async fn touched(
     environments_of(ctx, &rows).await
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state"
+)]
 async fn prune(ctx: &mut Ctx, scope: &std::sync::Mutex<ChangeScope>, now: i64) -> Result<()> {
     {
         let mut scope = scope.lock().expect("change scope lock");

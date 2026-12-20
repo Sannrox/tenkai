@@ -492,7 +492,7 @@ async fn select_model_runtime_variant(
     // Every candidate but the channel release is semver and at or below the
     // head, so the channel release ranks first; the rest order by semver,
     // then by release id. That is a total order.
-    Ok(candidates
+    candidates
         .into_iter()
         .max_by(|(a_version, a_id), (b_version, b_id)| {
             (a_id == channel_release)
@@ -504,7 +504,7 @@ async fn select_model_runtime_variant(
                 })
                 .then_with(|| a_id.cmp(b_id))
         })
-        .expect("candidates non-empty after empty check"))
+        .context("no model_runtime variant candidate remains")
 }
 
 fn version_in_range(version: &str, range: &str) -> Result<bool> {

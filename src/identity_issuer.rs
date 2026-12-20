@@ -296,6 +296,10 @@ fn read(env_obj: &Object, property: &str) -> Result<Option<IssuerKey>> {
         .with_context(|| format!("the stored {property} is not valid"))
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "plain data with string keys always encodes as JSON"
+)]
 fn write(env_obj: &mut Object, property: &str, key: &IssuerKey) {
     env_obj.properties.insert(
         property.into(),
@@ -532,7 +536,7 @@ fn require_rotation(
     let key = &step
         .issuer
         .as_ref()
-        .expect("rotation steps carry a key")
+        .context("an issuer rotation step carries no key")?
         .key;
     let current = current(env_obj)?;
     let next = next(env_obj)?;
@@ -623,7 +627,7 @@ pub async fn record_activated(
             let key = &step
                 .issuer
                 .as_ref()
-                .expect("activation steps carry a key")
+                .context("an issuer activation step carries no key")?
                 .key;
             match step.issuer.as_ref().and_then(|issuer| issuer.phase) {
                 Some(RotationPhase::Issue) => {

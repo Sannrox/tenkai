@@ -74,7 +74,8 @@ fn pkcs11_ceremony_release_unwraps_through_the_named_token() {
 
 #[test]
 fn kmip_ceremony_release_unwraps_through_the_named_endpoint() {
-    let endpoint = serve_lab_endpoint(TcpListener::bind("127.0.0.1:0").expect("bind"));
+    let endpoint =
+        serve_lab_endpoint(TcpListener::bind("127.0.0.1:0").expect("bind")).expect("lab kmip addr");
     let tenant = TenantId::new("acme").expect("tenant");
     let dek = Dek::generate();
     let wrapped = KmipKeyProvider::open(endpoint, RuntimeProfile::Production)
@@ -99,7 +100,8 @@ fn kmip_ceremony_release_unwraps_through_the_named_endpoint() {
 
 #[test]
 fn release_refuses_lab_only_providers_and_revoked_intent() {
-    let endpoint = serve_lab_endpoint(TcpListener::bind("127.0.0.1:0").expect("bind"));
+    let endpoint =
+        serve_lab_endpoint(TcpListener::bind("127.0.0.1:0").expect("bind")).expect("lab kmip addr");
     let wrapped = KmipKeyProvider::open(endpoint, RuntimeProfile::Production)
         .expect("open")
         .wrap(

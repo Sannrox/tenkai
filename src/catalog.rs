@@ -1555,17 +1555,13 @@ pub async fn widen_recall(
     else {
         bail!("release {spec} has no recall claim to widen");
     };
-    let current = parse_removal_scope(&claim.properties);
-    if current.is_none() {
+    let Some(mut scope) = parse_removal_scope(&claim.properties) else {
         return Ok(format!("recall {spec} already covers the fleet"));
-    }
-    if !fleet_wide {
-        let scope = current.as_ref().expect("scoped recall");
-        if added.iter().all(|name| scope.iter().any(|env| env == name)) {
-            return Ok(format!(
-                "recall {spec} already covers the named environments"
-            ));
-        }
+    };
+    if !fleet_wide && added.iter().all(|name| scope.iter().any(|env| env == name)) {
+        return Ok(format!(
+            "recall {spec} already covers the named environments"
+        ));
     }
     let mut widenings = parse_widenings(&claim.properties);
     widenings.push(RecallWidening {
@@ -1579,7 +1575,6 @@ pub async fn widen_recall(
     if fleet_wide {
         claim.properties.remove("removal_scope");
     } else {
-        let mut scope = current.expect("scoped recall");
         for name in &added {
             if !scope.iter().any(|env| env == name) {
                 scope.push(name.clone());

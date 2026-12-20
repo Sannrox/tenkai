@@ -1213,7 +1213,7 @@ impl RuntimeClient {
         if self
             .certificates_reported
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .is_some_and(|(sent, at)| {
                 *sent == digest && observed_at < at + CERTIFICATE_REPORT_REFRESH_SECS
@@ -1253,7 +1253,10 @@ impl RuntimeClient {
             let _: crate::runtime_delivery::RuntimeCertificatesResponse =
                 decode_response(response, "reporting workload certificates").await?;
         }
-        *self.certificates_reported.lock().unwrap() = Some((digest, observed_at));
+        *self
+            .certificates_reported
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((digest, observed_at));
         Ok(())
     }
 
@@ -1558,6 +1561,7 @@ impl HeldDebugSessions {
 /// while reading (later bytes discarded), and treat a timeout or spawn
 /// failure as a failed probe. Overflow of the cap is a truncated warning,
 /// not a failed exit.
+#[expect(unsafe_code, reason = "killing a process group has no std API")]
 async fn probe_health(
     command: &str,
     workdir: &Path,
@@ -2300,6 +2304,7 @@ impl RuntimeClient {
     }
 }
 
+#[expect(unsafe_code, reason = "killing a process group has no std API")]
 async fn terminate_process_group(child: &mut tokio::process::Child) {
     if let Some(process_id) = child.id() {
         // The executor is the process-group leader. A negative PID fences its

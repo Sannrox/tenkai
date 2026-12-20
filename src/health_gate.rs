@@ -50,6 +50,10 @@ pub struct FakeMetricsSource {
     sequences: Mutex<BTreeMap<String, VecDeque<f64>>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake fails the calling test"
+)]
 impl FakeMetricsSource {
     pub fn new() -> Self {
         Self::default()
@@ -73,6 +77,10 @@ impl FakeMetricsSource {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake fails the calling test"
+)]
 impl HealthMetricsSource for FakeMetricsSource {
     fn query_instant(&self, query: &str) -> Result<f64> {
         if let Some(value) = self

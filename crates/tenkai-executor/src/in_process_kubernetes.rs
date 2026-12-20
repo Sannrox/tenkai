@@ -2128,11 +2128,14 @@ fn stamp_ownership(object: &mut Value, request: &SoftwareApplyRequest) {
             let Some(metadata) = metadata else {
                 return;
             };
-            metadata
+            let Some(labels) = metadata
                 .entry("labels")
                 .or_insert_with(|| Value::Object(Map::new()))
                 .as_object_mut()
-                .expect("labels object")
+            else {
+                return;
+            };
+            labels
         }
     };
     labels.insert(

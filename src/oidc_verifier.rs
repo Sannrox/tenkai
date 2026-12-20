@@ -656,25 +656,39 @@ impl JwksCache {
     /// was within the minimum interval; a failed fetch keeps the old keys.
     pub fn refresh(&self) -> Result<(), AuthError> {
         {
-            let mut last = self.last_fetch.lock().expect("jwks fetch lock");
+            let mut last = self
+                .last_fetch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if last.is_some_and(|at| at.elapsed() < self.min_interval) {
                 return Ok(());
             }
             *last = Some(Instant::now());
         }
         let keys = KeySet::from_jwks_json(&self.source.fetch()?)?;
-        *self.keys.write().expect("jwks lock") = keys;
+        *self
+            .keys
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = keys;
         Ok(())
     }
 
     fn key(&self, kid: &str) -> Option<PublicKey> {
-        self.keys.read().expect("jwks lock").get(kid).cloned()
+        self.keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(kid)
+            .cloned()
     }
 }
 
 /// Refresh `cache` every `interval` and whenever the returned sender fires.
-/// The thread ends when every sender is dropped.
-pub fn spawn_refresher(cache: Arc<JwksCache>, interval: Duration) -> SyncSender<()> {
+/// The thread ends when every sender is dropped. Fails when the thread
+/// cannot start.
+pub fn spawn_refresher(
+    cache: Arc<JwksCache>,
+    interval: Duration,
+) -> std::io::Result<SyncSender<()>> {
     let (sender, receiver) = mpsc::sync_channel::<()>(1);
     std::thread::Builder::new()
         .name("tenkai-oidc-jwks".into())
@@ -687,9 +701,8 @@ pub fn spawn_refresher(cache: Arc<JwksCache>, interval: Duration) -> SyncSender<
                     eprintln!("OIDC JWKS refresh failed; keeping previous keys: {error}");
                 }
             }
-        })
-        .expect("spawn OIDC JWKS refresher");
-    sender
+        })?;
+    Ok(sender)
 }
 
 #[derive(Deserialize)]
@@ -1013,11 +1026,10 @@ impl<'a> RuleGrants<'a> {
         let environment = match self.scoped.len() {
             0 => None,
             _ if fleet_management => None,
-            1 => {
-                let (environment, scoped) = self.scoped.first_key_value().expect("one entry");
+            1 => self.scoped.first_key_value().map(|(environment, scoped)| {
                 capabilities.extend(scoped.iter().copied());
-                Some(environment.to_string())
-            }
+                environment.to_string()
+            }),
             _ => {
                 return Err(AuthError::Forbidden(
                     "OIDC grants confine management to more than one environment; grant fleet management or one environment".into(),

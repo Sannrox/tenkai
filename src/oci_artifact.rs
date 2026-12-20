@@ -156,6 +156,10 @@ pub struct MemoryArtifactRegistry {
     blobs: Mutex<BTreeMap<String, Vec<u8>>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory registry for deterministic tests: a poisoned map fails the calling test"
+)]
 impl MemoryArtifactRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -178,6 +182,10 @@ impl MemoryArtifactRegistry {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "in-memory registry for deterministic tests: a poisoned map fails the calling test"
+)]
 impl ArtifactRegistry for MemoryArtifactRegistry {
     fn verify(&self, reference: &OciArtifactRef) -> Result<OciArtifactRef> {
         reference.validate()?;

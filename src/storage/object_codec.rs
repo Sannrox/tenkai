@@ -8,6 +8,10 @@ use crate::plan::{Plan, PlanState};
 
 use super::{ChannelRecord, EnvironmentRecord, PlanRecord, PlanStatus, ReleaseRecord};
 
+#[expect(
+    clippy::expect_used,
+    reason = "plain data with string keys always encodes as JSON"
+)]
 pub fn encode_object(object: &Object) -> String {
     serde_json::to_string(&StoredObject::from_proto(object)).expect("object json")
 }

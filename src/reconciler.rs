@@ -244,6 +244,10 @@ impl Reconciler {
     /// Forget which environments are quiet, so the next periodic tick
     /// evaluates every environment. A host calls this while it is not the
     /// writer, so a writer-lease takeover starts with a full tick (#1569).
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state"
+    )]
     pub fn reset_change_scope(&self) {
         self.change_scope.lock().expect("change scope lock").reset();
     }
@@ -253,6 +257,10 @@ impl Reconciler {
         self
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state"
+    )]
     pub fn diagnostics_snapshot(&self) -> ReconcileDiagnostics {
         self.diagnostics
             .lock()

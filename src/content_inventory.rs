@@ -332,6 +332,7 @@ pub(crate) fn staged_chunk_index(staging: &Path) -> Result<HashMap<String, Vec<C
 
 /// Bytes available to this process on the filesystem holding `path`, or
 /// its nearest existing ancestor when the store is not created yet.
+#[expect(unsafe_code, reason = "statvfs has no std API")]
 fn free_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt as _;
     // A relative path's last ancestor is empty: the working directory.

@@ -57,7 +57,9 @@ impl ManagementOperations {
             crate::identity_issuer::rotation_step(&mut ctx, &env_obj, crate::now_millis() / 1000)
                 .await
                 .map_err(|error| ManagementError::BadRequest(format!("{error:#}")))?;
-        let issuer = step.issuer.as_ref().expect("activation steps carry a key");
+        let issuer = step.issuer.as_ref().ok_or_else(|| {
+            ManagementError::Internal("an issuer rotation step carries no key".into())
+        })?;
         let message_key = format!(
             "generation {} with key {}",
             issuer.key.generation, issuer.key.fingerprint

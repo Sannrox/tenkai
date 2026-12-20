@@ -1,5 +1,9 @@
 use std::path::PathBuf;
 
+#[expect(
+    unsafe_code,
+    reason = "the build script is single-threaded when it points prost at the vendored protoc"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proto_root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("../../proto");
     let graph_action = proto_root.join("tenkai/graph_action.proto");

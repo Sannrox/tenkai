@@ -82,7 +82,10 @@ impl SqliteStore {
             "UPDATE rollbacks SET lease_generation=?2,checkpoint_json=?3,status=?4,status_detail=?5 WHERE id=?1",
             params![id, generation, checkpoint_json, status.as_str(), detail],
         )?;
-        let updated = rollback_in(&tx, id)?.expect("updated rollback exists");
+        let updated = rollback_in(&tx, id)?.ok_or_else(|| StoreError::NotFound {
+            kind: "rollback",
+            id: id.into(),
+        })?;
         tx.commit()?;
         Ok(updated)
     }

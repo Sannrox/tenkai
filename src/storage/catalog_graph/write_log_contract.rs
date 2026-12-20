@@ -3,6 +3,13 @@
 //! rows the reconciler can map to environments, and sequences keep rising
 //! across a prune.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test support behind the test-support feature: a broken fixture fails the calling test"
+)]
+
 use std::collections::BTreeSet;
 
 use crate::pb::record::{Link, Object};

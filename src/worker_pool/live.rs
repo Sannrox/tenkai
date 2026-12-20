@@ -444,6 +444,10 @@ impl Default for FakeWorkerLifecycle {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake fails the calling test"
+)]
 impl FakeWorkerLifecycle {
     pub fn new() -> Self {
         Self {
@@ -487,6 +491,10 @@ impl FakeWorkerLifecycle {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake fails the calling test"
+)]
 impl WorkerLifecyclePort for FakeWorkerLifecycle {
     fn observe(&self, request: &WorkerLifecycleScope) -> Result<Vec<LiveWorkerObservation>> {
         let inner = self.inner.lock().expect("fake worker mutex");
@@ -895,6 +903,10 @@ fn require_generation(files: &WorkerFiles, expected: u64) -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    unsafe_code,
+    reason = "flock and signals on worker processes have no std API"
+)]
 fn cookie_lock_is_held(path: &Path) -> bool {
     let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
         return false;
@@ -910,6 +922,10 @@ fn cookie_lock_is_held(path: &Path) -> bool {
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "flock and signals on worker processes have no std API"
+)]
 fn process_is_alive(pid_path: &Path) -> bool {
     let Ok(raw) = std::fs::read_to_string(pid_path) else {
         return false;
@@ -923,6 +939,10 @@ fn process_is_alive(pid_path: &Path) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "flock and signals on worker processes have no std API"
+)]
 fn terminate_pidfile(pid_path: &Path) {
     let Ok(raw) = std::fs::read_to_string(pid_path) else {
         return;
@@ -974,6 +994,10 @@ pub fn selected_worker_lifecycle() -> Result<Option<Box<dyn WorkerLifecyclePort>
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "flock and signals on worker processes have no std API"
+)]
 pub fn run_fixture_worker() -> Result<()> {
     let live = required_env("TENKAI_WORKER_FIXTURE_LIVE")?;
     let control = required_env("TENKAI_WORKER_FIXTURE_CONTROL")?;

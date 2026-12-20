@@ -155,11 +155,14 @@ impl Pkcs11KeyProvider {
 
 impl KeyProvider for Pkcs11KeyProvider {
     fn describe(&self) -> ProviderDescription {
+        // Describing reads one id; a poisoned lock still holds a whole one.
         let kek_id = self
+            .inner
             .lock()
-            .ok()
-            .map(|inner| inner.current.id.clone())
-            .unwrap_or_else(|| KeyId::new("unknown").expect("id"));
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .current
+            .id
+            .clone();
         ProviderDescription {
             kind: ProviderKind::Pkcs11,
             kek_id,
@@ -674,6 +677,11 @@ pub const TEST_USER_PIN: &str = "1234";
 const TEST_SO_PIN: &str = "1234";
 
 #[cfg(feature = "test-support")]
+#[expect(
+    clippy::expect_used,
+    unsafe_code,
+    reason = "test support: a broken software-token setup must stop the test process"
+)]
 fn softhsm_conf() -> &'static PathBuf {
     static CONF: OnceLock<PathBuf> = OnceLock::new();
     CONF.get_or_init(|| {
@@ -713,6 +721,11 @@ const SOFTWARE_TOKEN_POOL: usize = 16;
 /// `None` when no software-token module is installed (required in CI).
 /// Panics when the pool is used up, so a test never skips for lack of one.
 #[cfg(feature = "test-support")]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test support: a test never skips for lack of a software token"
+)]
 pub fn next_software_token() -> Option<(PathBuf, String)> {
     use std::process::Command;
     static POOL: OnceLock<Mutex<SoftwareTokenPool>> = OnceLock::new();

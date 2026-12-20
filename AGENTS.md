@@ -45,7 +45,10 @@ repository-only operating Skill.
 - `cargo test --locked --workspace` runs the unit and integration test suite.
 - `cargo build --workspace --all-targets --locked` verifies all binaries and test targets compile.
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` runs
-  strict linting when Clippy is available (matches `make validate`).
+  strict linting when Clippy is available. `make validate` (`scripts/validate-clippy.sh`)
+  adds a library-only pass that rejects `unwrap`, `expect`, `panic!`, and `unsafe`;
+  tests, examples, and binary entry points are exempt, and a site that must
+  stay carries `#[expect(<lint>, reason = "...")]`.
 - `make test` runs the default test suite.
 - `make validate` runs every `scripts/validate-*.sh` (format, clippy, shell,
   diff, make dry-run, shared agent-kit stubs, rust filenames, secrets, relative
