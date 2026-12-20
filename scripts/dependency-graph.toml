@@ -1,0 +1,60 @@
+# Workspace dependency-graph policy (#1609), checked by
+# scripts/dependency-graph.py through scripts/validate-dependency-graph.sh.
+# Only normal dependencies count; dev- and build-dependencies do not.
+# Editing this file is a reviewed architecture decision.
+
+# Workspace crates, bottom to top. A crate may depend only on crates in a
+# strictly lower layer. A new workspace crate must be placed here.
+layers = [
+  ["tenkai-wire", "tenkai-keys"],
+  ["tenkai"],
+  ["tenkai-sqlite", "tenkai-postgres", "tenkai-executor", "tenkai-http", "tenkai-host-applier"],
+  ["tenkai-runtime"],
+  ["tenkai-server", "tenkaictl"],
+]
+
+# External crates the core crate (`tenkai`) may depend on. Domain logic
+# lives in the core; transports, stores, and provider clients are adapters
+# in the crates above it. Add an entry only when the core itself needs it.
+[core]
+crate = "tenkai"
+allowed = [
+  "anyhow",
+  "base64",
+  "chrono",
+  "chrono-tz",
+  "ed25519-dalek",
+  "envelope-keys",
+  "fencing-lease",
+  "futures-util",
+  "hkdf",
+  "hpke",
+  "libc",
+  "p256",
+  "prost",
+  "rand_core",
+  "rcgen",
+  "reqwest",
+  "ring",
+  "rustls",
+  "rustls-native-certs",
+  "schemars",
+  "semver",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tar",
+  "thiserror",
+  "time",
+  "tokio",
+  "tokio-rustls",
+  "tokio-tungstenite",
+  "toml",
+  "tonic",
+  "tonic-prost",
+  "url",
+  "uuid",
+  "webpki-roots",
+  "x509-parser",
+  "zeroize",
+]
