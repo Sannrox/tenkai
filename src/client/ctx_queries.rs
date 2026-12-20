@@ -175,7 +175,8 @@ impl Ctx {
     }
 
     /// The newest write-log sequence, or `None` without a catalog port.
-    pub(crate) async fn latest_write(&mut self) -> Result<Option<i64>> {
+    /// Public so property tests can show a pass wrote no catalog object.
+    pub async fn latest_write(&mut self) -> Result<Option<i64>> {
         let Some((catalog, tenant)) = self.catalog_port() else {
             return Ok(None);
         };
