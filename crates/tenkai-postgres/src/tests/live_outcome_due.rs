@@ -73,3 +73,48 @@ fn live_postgres_export_sweep_visits_only_tenants_with_an_outcome_due() {
         .unwrap();
     assert!(!due(10_000).contains(&busy.schema), "delivered is not due");
 }
+
+/// A tenant schema dropped while the sweep runs is skipped, not a failed
+/// sweep (#1626). The drop holds its lock until the sweep has listed the
+/// schema and waits on its table, then commits.
+#[test]
+#[ignore = "requires Postgres; set TENKAI_POSTGRES_URL and cargo test --features postgres -- --ignored"]
+fn live_export_sweep_skips_a_schema_dropped_while_it_runs() {
+    let config = PostgresTenantConfig::from_env().expect("TENKAI_POSTGRES_URL");
+    let tenants = super::LiveTenants::new(&config);
+    let store = config.open().expect("connect");
+    let suffix = format!(
+        "{}{}",
+        std::process::id(),
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    );
+    let (kept, dropped) = (format!("ok{suffix}"), format!("ox{suffix}"));
+    tenants.adopt(&kept);
+    tenants.adopt(&dropped);
+    let kept = store.partition_by_id(&kept).unwrap();
+    let dropped = store.partition_by_id(&dropped).unwrap();
+    for partition in [&kept, &dropped] {
+        partition
+            .enqueue_provider_event(&event("outcome-1", OUTCOME_PROVIDER_KIND, 1_000))
+            .unwrap();
+    }
+
+    let mut dropper = postgres::Client::connect(&config.url, postgres::NoTls).expect("dropper");
+    let mut drop = dropper.transaction().expect("begin");
+    drop.batch_execute(&format!("DROP SCHEMA {} CASCADE", dropped.schema))
+        .expect("drop");
+    let due = std::thread::scope(|scope| {
+        let sweep = scope.spawn(|| {
+            store
+                .inner
+                .due_provider_event_schemas(&[OUTCOME_PROVIDER_KIND], 1_000)
+        });
+        // The sweep lists the schema, then waits on the drop's lock.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop.commit().expect("commit drop");
+        sweep.join().expect("sweep thread")
+    });
+    let due = due.expect("a dropped schema does not fail the sweep");
+    assert!(due.contains(&kept.schema), "{due:?}");
+    assert!(!due.contains(&dropped.schema), "{due:?}");
+}
