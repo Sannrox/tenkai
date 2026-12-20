@@ -105,17 +105,23 @@ answer covers every PostgreSQL hub after one upgrade from a release that did
 not fence single-replica hubs.
 
 On a fenced hub, every store write in the PostgreSQL adapter goes through
-`with_writer_schema` except these:
+`with_writer_schema` except the ones listed below. Since
+[#1619](https://github.com/Sannrox/tenkai/issues/1619), a plain store
+transaction (`with_schema`) is read-only, so the database refuses a write
+placed there. If the closure makes the transaction writable and writes
+anyway, the transaction is rolled back. The writable unfenced path is
+private to the lease module, where it serves only the lease and replica
+check-in. Code that takes the connection directly is still not stopped by
+the compiler: global and tenant schema migration, the tenant schema owner
+record when a schema opens, and the delivery conformance cleanup.
 
-- **`catalog_prune_writes` deletes write-log rows older than 24 hours on the
-  replica's local clock, and is unfenced.** A deposed replica can still
-  commit a prune after a takeover. The rows it deletes are retention, not
-  authoritative state. Losing one delays a change until the environment's
-  recheck, at most about 10 minutes. It never causes a wrong write. Rows
-  carry the writer's local clock, and the cutoff is the pruner's clock less
-  24 hours. Only the lease holder's tick prunes, so losing a row the leader
-  has not read needs a deposed leader whose clock runs about 24 hours ahead
-  of the writer's.
+- **`catalog_prune_writes` was unfenced until #1619.** It deleted
+  write-log rows older than 24 hours on the replica's local clock, so a
+  deposed replica could still commit a prune after a takeover. It is now a
+  fenced write, so a standby's or a deposed leader's prune is refused. The
+  cutoff is still the pruner's clock less 24 hours, and rows carry the
+  writer's clock. The rows were never authoritative: losing one delays a
+  change until the environment's recheck, at most about 10 minutes.
 - **Schema creation and migration at connect are unfenced.** Global
   migration runs under an advisory lock, and the tenant schemas are created
   and migrated as they open. A replica on the new version, standby or not,
@@ -171,8 +177,8 @@ Neither counts as a model violation, so no bug Issue is filed.
 - Follow-ups:
   - Fence every PostgreSQL hub, so overlapping single-replica processes
     cannot both write: [#1618](https://github.com/Sannrox/tenkai/issues/1618).
-  - Let `with_schema` hand out a read-only transaction, so an unfenced write
-    cannot compile, and fence `catalog_prune_writes`:
+  - Make plain store transactions read-only, so the database refuses an
+    unfenced write, and fence `catalog_prune_writes`:
     [#1619](https://github.com/Sannrox/tenkai/issues/1619).
 
 ## Alternatives considered

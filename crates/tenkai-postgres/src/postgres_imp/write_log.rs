@@ -112,8 +112,10 @@ impl Inner {
         })
     }
 
+    /// Delete write-log rows recorded before `before_ms`. A fenced write
+    /// (#1619): a standby or deposed leader cannot prune.
     pub fn catalog_prune_writes(&self, schema: &str, before_ms: i64) -> Result<()> {
-        self.with_schema(schema, move |tx| {
+        self.with_writer_schema(schema, move |tx| {
             tx.execute(
                 "DELETE FROM catalog_writes WHERE recorded_at < $1",
                 &[&before_ms],
