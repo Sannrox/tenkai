@@ -99,6 +99,11 @@ beside a replica misconfigured with a count of 1, two processes write with
 no lease check. The model covers only fenced multi-replica hubs. Its answer
 to the two-version question holds there and nowhere else.
 
+Since [#1618](https://github.com/Sannrox/tenkai/issues/1618), every
+tenant-mode hub takes the lease whatever its replica count, so the model's
+answer covers every PostgreSQL hub after one upgrade from a release that did
+not fence single-replica hubs.
+
 On a fenced hub, every store write in the PostgreSQL adapter goes through
 `with_writer_schema` except these:
 
@@ -161,16 +166,14 @@ Neither counts as a model violation, so no bug Issue is filed.
 ## Consequences
 
 - The HA claim rests on a checked model with stated bounds, the live
-  drills, and the stated assumptions about PostgreSQL. It covers fenced
-  multi-replica hubs only.
-- These follow-ups are recommended but not filed:
-  - Fence every PostgreSQL hub, or refuse to start a second process against
-    a store a live process already writes, so overlapping single-replica
-    processes cannot both write. This is the only path found that allows two
-    writers.
+  drills, and the stated assumptions about PostgreSQL. It covers every
+  tenant-mode hub, which is fenced whatever its replica count (#1618).
+- Follow-ups:
+  - Fence every PostgreSQL hub, so overlapping single-replica processes
+    cannot both write: [#1618](https://github.com/Sannrox/tenkai/issues/1618).
   - Let `with_schema` hand out a read-only transaction, so an unfenced write
-    cannot compile.
-  - Fence `catalog_prune_writes`, or prune by the database clock.
+    cannot compile, and fence `catalog_prune_writes`:
+    [#1619](https://github.com/Sannrox/tenkai/issues/1619).
 
 ## Alternatives considered
 

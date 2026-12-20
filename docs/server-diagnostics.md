@@ -79,7 +79,7 @@ omitted when false, zero, or absent.
 The report's `replicas` lists the server replicas that checked in within
 three writer-lease lifetimes, each with its writer-lease holder `id`,
 `version`, installed `executors` and `checked_in_at`. It is omitted on a
-single-replica server. A plan whose release declares an executor that one
+community SQLite server, which has no writer lease. A plan whose release declares an executor that one
 of them, or the environment's runtime, lacks is refused at plan time
 ([ADR 0057](decisions/0057-advertise-and-enforce-execution-capabilities.md)).
 `GET /v1/environments/{env}/runtime` reports that environment's

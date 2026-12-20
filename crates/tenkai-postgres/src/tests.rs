@@ -261,7 +261,8 @@ fn resolve_server_tenant_store_fails_closed_without_feature_or_url() {
 
 #[test]
 fn resolve_enterprise_hub_fails_closed_without_feature_or_url() {
-    let err = match resolve_enterprise_hub() {
+    let fence = std::sync::Arc::new(tenkai::writer_fence::WriterFence::default());
+    let err = match resolve_enterprise_hub(fence) {
         Ok(_) => panic!("enterprise hub without config must fail closed"),
         Err(error) => error.to_string(),
     };

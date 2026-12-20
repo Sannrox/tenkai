@@ -107,8 +107,8 @@ Notes:
 
 - Both hosts open the same PostgreSQL database. Hub records live in
   `tenkai_hub`; tenant isolation uses schemas `tenkai_t_*`.
-- With `--features postgres`, `TENKAI_POSTGRES_URL`, and `replica_count > 1`,
-  both hosts compete for the hub writer lease; only the holder ticks.
+- With `--features postgres` and `TENKAI_POSTGRES_URL`, both hosts compete
+  for the hub writer lease; only the holder ticks and writes.
 
 ### 4. Verify management plane
 
@@ -196,7 +196,8 @@ generation, expiry). The generation only grows.
   seconds, so a paused replica cannot block a takeover; its connections
   reconnect on their next use. When the
   leader stops renewing, the next standby to renew takes the lease at the
-  next generation, at most 15 seconds later. A leader that shuts down keeps
+  next generation on its first renewal after the lease expires: at most
+  one lease lifetime plus one renewal interval, about 20 seconds. A leader that shuts down keeps
   renewing until its requests and loops have drained, then releases the
   lease, so a standby takes over on its next renewal.
 - **Clock.** Expiry is judged by the database clock, so replicas with skewed
@@ -204,7 +205,14 @@ generation, expiry). The generation only grows.
 - The lease is tried once before the store opens, so a replica never writes
   before it knows whether it leads. Lines `tenkai.writer_lease role=leader
   generation=<n>` and `role=standby` log each change of role.
-- Single-replica hubs have no lease and write as before.
+- Every tenant-mode hub takes the lease, whatever its `--replica-count`
+  (#1618). A second process started against the same store, for example
+  the new process of a rolling deploy that overlaps the old one, is a
+  standby until the old one stops and releases the lease.
+- **Upgrading a single-replica hub from 0.9 or earlier.** Earlier releases
+  did not fence a single-replica hub, so an old process keeps writing
+  without the lease. Stop it before starting the new process, once. After
+  that upgrade, overlapping processes are fenced.
 
 This replaces stopping the old writer by hand in the drill above: two hubs
 may run at once, and only the lease holder writes. Failover detection,

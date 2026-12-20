@@ -30,7 +30,7 @@ use tenkai::tenant_store::TenantOperationalStore;
 use tenkai_http::{ServerConfig, router};
 use tenkai_postgres::{
     compiled_host_feature_report_with, enterprise_postgres_hub_profile,
-    refuse_mixed_store_configuration, require_hub_tenant_mode, resolve_fenced_enterprise_hub,
+    refuse_mixed_store_configuration, require_hub_tenant_mode, resolve_enterprise_hub,
 };
 use tenkai_sqlite::SqliteStore;
 
@@ -839,10 +839,12 @@ async fn main() -> Result<()> {
     #[cfg(not(unix))]
     let unix_task = None::<tokio::task::JoinHandle<Result<(), std::io::Error>>>;
 
-    // Multi-replica tenant-mode hubs fence their writes on the hub writer
-    // lease (#748): the lease is tried once before the store opens, so a
-    // replica never writes before it knows it leads.
-    let writer = if cli.tenant_mode && cli.replica_count > 1 {
+    // Tenant-mode hubs fence their writes on the hub writer lease (#748),
+    // whatever their replica count (#1618): two processes on one store, as
+    // in an overlapping rolling deploy, never both write. The lease is tried
+    // once before the store opens, so a process never writes before it
+    // knows it leads.
+    let writer = if cli.tenant_mode {
         let fence = Arc::new(tenkai::writer_fence::WriterFence::default());
         let holder = format!("tenkai-server:{}", uuid::Uuid::new_v4());
         // Each renewal records this replica's executors first (ADR 0057),
@@ -1836,7 +1838,8 @@ fn open_host_store(
     writer_fence: Option<Arc<tenkai::writer_fence::WriterFence>>,
 ) -> Result<OpenedHostStore> {
     if tenant_mode {
-        let hub = resolve_fenced_enterprise_hub(writer_fence).map_err(anyhow::Error::from)?;
+        let fence = writer_fence.context("a tenant-mode hub opens with its writer fence")?;
+        let hub = resolve_enterprise_hub(fence).map_err(anyhow::Error::from)?;
         return Ok(OpenedHostStore {
             sqlite: None,
             operational: hub.operational,

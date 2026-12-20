@@ -150,7 +150,7 @@ pub struct FleetStatusReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub promotion_policies: Vec<crate::channel_promotion::ChannelPromotionPolicyStatus>,
     /// Server replicas that checked in recently and their installed
-    /// executors and engines (ADR 0057). Empty on a single-replica server.
+    /// executors and engines (ADR 0057). Empty on a community SQLite server.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replicas: Vec<crate::execution_capabilities::ProcessExecutors>,
 }

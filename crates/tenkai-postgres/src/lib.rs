@@ -42,8 +42,8 @@ pub use capabilities::{
 };
 pub use config::{
     EnterpriseHub, HUB_SCHEMA, PostgresTenantConfig, refuse_mixed_store_configuration,
-    require_hub_tenant_mode, resolve_enterprise_hub, resolve_fenced_enterprise_hub,
-    resolve_server_tenant_store, tenant_schema_name,
+    require_hub_tenant_mode, resolve_enterprise_hub, resolve_server_tenant_store,
+    tenant_schema_name,
 };
 #[cfg(feature = "postgres")]
 pub use fleet_probe::HubTenantProbe;

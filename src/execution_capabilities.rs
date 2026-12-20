@@ -120,7 +120,7 @@ pub trait ExecutionCapabilitySource: Send + Sync {
 
 /// A server's source: runtimes from its operational store's activity
 /// records, replicas from `replicas` (the writer lease's last view, or none
-/// on a single-replica server).
+/// on a community SQLite server).
 pub struct StoreExecutionCapabilities {
     store: std::sync::Arc<dyn crate::storage::OperationalStore>,
     replicas: Box<dyn Fn() -> ReplicaView + Send + Sync>,

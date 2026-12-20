@@ -8,7 +8,9 @@
 //! own transaction, that the lease still names this holder and generation,
 //! so a writer whose lease lapsed or was taken over cannot commit.
 //!
-//! A single-replica hub has no fence and writes as before.
+//! Every tenant-mode hub has a fence, whatever its replica count, so a
+//! second process against the same store is a standby (#1618). A community
+//! SQLite host has none.
 
 use std::sync::RwLock;
 use std::time::Instant;
