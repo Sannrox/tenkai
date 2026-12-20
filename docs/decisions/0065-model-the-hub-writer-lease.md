@@ -111,9 +111,13 @@ transaction (`with_schema`) is read-only, so the database refuses a write
 placed there. If the closure makes the transaction writable and writes
 anyway, the transaction is rolled back. The writable unfenced path is
 private to the lease module, where it serves only the lease and replica
-check-in. Code that takes the connection directly is still not stopped by
-the compiler: global and tenant schema migration, the tenant schema owner
-record when a schema opens, and the delivery conformance cleanup.
+check-in. Since [#1623](https://github.com/Sannrox/tenkai/issues/1623), only
+one module can run work on the raw connection; any other module that tries
+does not compile. Besides the lease, that module holds the unfenced-by-design
+writes: global and tenant schema migration, the tenant schema owner record
+when a schema opens, and the delivery conformance cleanup. The connection's
+session default is read-only and each of those writes asks for a read-write
+transaction, so code that ends a store transaction early still cannot write.
 
 - **`catalog_prune_writes` was unfenced until #1619.** It deleted
   write-log rows older than 24 hours on the replica's local clock, so a

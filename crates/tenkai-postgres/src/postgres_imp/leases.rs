@@ -98,40 +98,6 @@ impl Inner {
         })
     }
 
-    pub(crate) fn cleanup_conformance_schema(&self, schema: &str) -> Result<()> {
-        if !schema.starts_with("tenkai_t_delivery_test_")
-            || !schema
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '_')
-        {
-            return Err(StoreError::InvalidData {
-                kind: "delivery conformance",
-                detail: "refusing to clean a non-conformance tenant schema".into(),
-            });
-        }
-        let schema = schema.to_owned();
-        self.worker.run(
-            {
-                let schema = schema.clone();
-                move |client| {
-                    client
-                        .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
-                        .map_err(pg)?;
-                    client
-                        .execute(
-                            "DELETE FROM public.tenkai_tenant_schema_versions WHERE schema_name = $1",
-                            &[&schema],
-                        )
-                        .map_err(pg)?;
-                    Ok(())
-                }
-            },
-            StoreError::AdapterUnavailable("postgres worker is unavailable".into()),
-        )?;
-        self.forget_ensured_schema(&schema);
-        Ok(())
-    }
-
     #[cfg(test)]
     pub(crate) fn delivery_effect_counts_for_test(
         &self,

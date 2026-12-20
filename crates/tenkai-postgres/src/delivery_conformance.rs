@@ -33,10 +33,11 @@ implementation_sources![
     "postgres_imp/catalog.rs",
     "postgres_imp/catalog_graph.rs",
     "postgres_imp/channels.rs",
-    "postgres_imp/connect.rs",
+    "postgres_imp/connection/mod.rs",
+    "postgres_imp/connection/connect.rs",
     "postgres_imp/fixtures.rs",
     "postgres_imp/fixtures_reset.rs",
-    "postgres_imp/fleet_probe.rs",
+    "postgres_imp/connection/fleet_probe.rs",
     "postgres_imp/leases.rs",
     "postgres_imp/plans.rs",
     "postgres_imp/provider_claim.rs",
@@ -53,7 +54,7 @@ implementation_sources![
     "writer_lease.rs",
     "postgres_imp/change_events.rs",
     "postgres_imp/grant_rules.rs",
-    "postgres_imp/writer_lease.rs",
+    "postgres_imp/connection/writer_lease.rs",
     "postgres_imp/write_log.rs",
 ];
 
@@ -652,7 +653,7 @@ mod tests {
                         .or_else(|| line.strip_prefix("mod "))?
                         .strip_suffix(';')?;
                     (name != "tests").then(|| match name {
-                        "postgres_imp" => "postgres_imp/mod.rs".to_string(),
+                        "postgres_imp" | "connection" => format!("{dir}{name}/mod.rs"),
                         _ => format!("{dir}{name}.rs"),
                     })
                 })
@@ -663,6 +664,10 @@ mod tests {
             .chain(declared(
                 include_str!("postgres_imp/mod.rs"),
                 "postgres_imp/",
+            ))
+            .chain(declared(
+                include_str!("postgres_imp/connection/mod.rs"),
+                "postgres_imp/connection/",
             ));
         let missing = modules
             .filter(|path| !IMPLEMENTATION_PATHS.contains(&path.as_str()))

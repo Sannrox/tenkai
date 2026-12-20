@@ -1,5 +1,5 @@
-use super::*;
-use super::{Inner, pg};
+use crate::postgres_imp::*;
+use crate::postgres_imp::{Inner, pg};
 use tenkai::fleet_budget::DatabaseLoad;
 
 impl Inner {
