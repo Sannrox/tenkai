@@ -11,7 +11,7 @@ use postgres::Transaction;
 use tenkai::execution_capabilities::{ProcessExecutors, ProcessKind, parse_names};
 use tenkai::writer_fence::{WriterFence, WriterRole};
 
-use super::{Inner, Result, StoreError, pg};
+use crate::postgres_imp::{Inner, Result, StoreError, pg};
 
 /// Milliseconds since the epoch on the database clock.
 const DB_NOW: &str = "(extract(epoch from clock_timestamp()) * 1000)::bigint";
@@ -67,10 +67,7 @@ impl Inner {
     /// A writable transaction that skips the fence. Private to this module,
     /// so only the writes that are unfenced by design can reach it: the
     /// fenced path itself, the lease, and replica check-in (#1619). The
-    /// other unfenced writes take the connection directly and are not
-    /// stopped by the compiler: global and tenant schema migration, the
-    /// tenant schema owner record when a schema opens, and the delivery
-    /// conformance cleanup.
+    /// other unfenced writes are listed in the [`super`] module doc.
     fn with_unfenced_schema<T: Send + 'static>(
         &self,
         schema: &str,
@@ -79,7 +76,7 @@ impl Inner {
         let schema = schema.to_owned();
         self.worker.run(
             move |client| {
-                let mut tx = client.transaction().map_err(pg)?;
+                let mut tx = super::read_write(client)?;
                 // Identifier is sanitized by tenant_schema_name (alnum + underscore only).
                 tx.batch_execute(&format!("SET LOCAL search_path TO {schema}, public"))
                     .map_err(pg)?;

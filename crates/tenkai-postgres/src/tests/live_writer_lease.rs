@@ -253,6 +253,22 @@ fn live_only_the_fenced_path_writes_and_a_standby_cannot_prune() {
         matches!(&reopened, Err(StoreError::InvalidData { detail, .. }) if detail.contains("wrote")),
         "{reopened:?}"
     );
+    // Ending the transaction early does not leave a writable connection
+    // (#1623): the session default is read-only, so the write is refused.
+    let escaped = a.store.inner.with_schema("public", |tx| {
+        tx.batch_execute("COMMIT")
+            .map_err(super::super::postgres_imp::pg)?;
+        tx.execute(
+            "INSERT INTO tenkai_hub_replicas (holder, executors, version, checked_in_at)
+             VALUES ('unfenced', '', 'test', 0)",
+            &[],
+        )
+        .map_err(super::super::postgres_imp::pg)
+    });
+    assert!(
+        matches!(&escaped, Err(StoreError::Postgres(detail)) if detail.contains("read-only")),
+        "{escaped:?}"
+    );
     let (replicas, _) = a.store.inner.hub_replicas(i64::MAX).expect("replicas");
     assert!(replicas.iter().all(|replica| replica.id != "unfenced"));
 

@@ -1,5 +1,6 @@
-use super::*;
-use super::{Inner, migrate_tenant_schema, pg};
+use super::Worker;
+use crate::postgres_imp::*;
+use crate::postgres_imp::{Inner, migrate_tenant_schema, pg};
 use postgres::Client;
 use postgres::config::{Config, Host, SslMode};
 use std::net::IpAddr;
@@ -225,6 +226,12 @@ fn connect_client(config: &Config, tls: MakeRustlsConnect) -> Result<Client> {
             &[],
         )
         .map_err(pg)?;
+    // Every later transaction on this connection is read-only unless it asks
+    // for read-write (#1623), so a statement that ends a transaction early
+    // cannot write outside it: only this module asks for read-write.
+    client
+        .batch_execute("SET SESSION default_transaction_read_only = on")
+        .map_err(pg)?;
     Ok(client)
 }
 
@@ -263,7 +270,7 @@ impl Inner {
                 ) {
                     return Ok(());
                 }
-                let mut tx = client.transaction().map_err(pg)?;
+                let mut tx = super::read_write(client)?;
                 tx.query_one(
                     "SELECT pg_advisory_xact_lock(
                     hashtextextended('tenkai_tenant_schema:' || $1, 0)
@@ -323,24 +330,27 @@ impl Inner {
                 let (worker_schema, claimant) = (schema.clone(), tenant_id.to_owned());
                 let owner: String = self.worker.run(
                     move |client| {
-                        client
-                            .execute(
-                                "INSERT INTO public.tenkai_tenant_schema_owners(schema_name, tenant_id)
-                                 VALUES ($1, $2)
-                                 ON CONFLICT (schema_name) DO NOTHING",
-                                &[&worker_schema, &claimant],
-                            )
-                            .map_err(pg)?;
-                        let row = client
+                        let mut tx = super::read_write(client)?;
+                        tx.execute(
+                            "INSERT INTO public.tenkai_tenant_schema_owners(schema_name, tenant_id)
+                             VALUES ($1, $2)
+                             ON CONFLICT (schema_name) DO NOTHING",
+                            &[&worker_schema, &claimant],
+                        )
+                        .map_err(pg)?;
+                        let row = tx
                             .query_one(
                                 "SELECT tenant_id FROM public.tenkai_tenant_schema_owners
                                  WHERE schema_name = $1",
                                 &[&worker_schema],
                             )
                             .map_err(pg)?;
+                        tx.commit().map_err(pg)?;
                         Ok(row.get(0))
                     },
-                    StoreError::Postgres("postgres operation panicked or the worker stopped".into()),
+                    StoreError::Postgres(
+                        "postgres operation panicked or the worker stopped".into(),
+                    ),
                 )?;
                 self.tenant_schema_owners
                     .record(schema.clone(), owner.clone());
