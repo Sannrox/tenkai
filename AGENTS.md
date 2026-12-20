@@ -61,8 +61,15 @@ repository-only operating Skill.
 - `bash scripts/check-workflows.sh` lints `.github/workflows/` with pinned
   `actionlint` and `zizmor`; suppressions live in `.github/zizmor.yml`, one
   reason each. CI runs it as `Lint workflows`.
-- `python3 -m unittest discover -s scripts/tests -t .` runs the release tests
-  (scripts under `scripts/release/` and the release workflows' structure);
+- `python3 scripts/ci/fuzz.py --seconds 60 [--target <name>]` fuzzes the
+  untrusted-input parsers (`fuzz/`, its own cargo-fuzz workspace) on nightly
+  with `cargo-fuzz`. The `Fuzz` workflow runs it weekly, never on a Pull
+  Request. `tests/fuzz_corpus.rs` replays every seed in `fuzz/corpus/` and
+  every saved crash in `fuzz/regressions/` in `cargo test`; a crash is fixed
+  in its own Issue and its input committed under `fuzz/regressions/<target>/`.
+- `python3 -m unittest discover -s scripts/tests -t .` runs the script tests
+  (scripts under `scripts/release/` and `scripts/ci/`, and the release and
+  fuzz workflows' structure);
   `scripts/tests/requirements.txt` pins PyYAML by hash. CI runs it, with
   `bash scripts/package-release-binaries.sh self-test` and
   `bash scripts/test-install-script.sh`, as `Release tests`.
