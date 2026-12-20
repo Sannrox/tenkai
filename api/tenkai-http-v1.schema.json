@@ -6019,7 +6019,7 @@
           "type": "array"
         },
         "replicas": {
-          "description": "Server replicas that checked in recently and their installed\nexecutors and engines (ADR 0057). Empty on a single-replica server.",
+          "description": "Server replicas that checked in recently and their installed\nexecutors and engines (ADR 0057). Empty on a community SQLite server.",
           "items": {
             "$ref": "#/$defs/ProcessExecutors"
           },

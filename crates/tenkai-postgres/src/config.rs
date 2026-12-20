@@ -125,21 +125,17 @@ pub fn resolve_server_tenant_store(
 ///
 /// Tenant partitions and the hub schema live in one database. SQLite is not
 /// opened. Callers must already have refused a mixed SQLite configuration.
-pub fn resolve_enterprise_hub() -> Result<EnterpriseHub> {
-    resolve_fenced_enterprise_hub(None)
-}
-
-/// [`resolve_enterprise_hub`] whose authoritative writes need the hub
-/// writer lease when `fence` is set (#748, multi-replica hubs).
-pub fn resolve_fenced_enterprise_hub(
-    fence: Option<std::sync::Arc<tenkai::writer_fence::WriterFence>>,
+///
+/// Every authoritative write needs the hub writer lease that `fence` follows
+/// (#748), whatever the replica count: a second process against the same
+/// store, as in an overlapping rolling deploy, stays a standby (#1618).
+pub fn resolve_enterprise_hub(
+    fence: std::sync::Arc<tenkai::writer_fence::WriterFence>,
 ) -> Result<EnterpriseHub> {
     #[cfg(feature = "postgres")]
     {
         let store = PostgresTenantConfig::from_env()?.open()?;
-        if let Some(fence) = fence {
-            store.fence_writes(fence)?;
-        }
+        store.fence_writes(fence)?;
         let hub = store.hub_partition()?;
         Ok(EnterpriseHub {
             grant_rules: Arc::new(store.clone()),

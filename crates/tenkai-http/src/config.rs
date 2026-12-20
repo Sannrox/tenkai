@@ -71,8 +71,8 @@ pub struct ServerConfig {
     /// with a client CA. Behind a TLS-terminating proxy they never do, so
     /// runner attestation (#675) cannot be enabled through this server.
     pub runner_certificates_admitted: bool,
-    /// The hub writer role on multi-replica hubs (#748): a standby reports
-    /// not ready. `None` on single-replica hosts.
+    /// The hub writer role on tenant-mode hubs (#748, #1618): a standby
+    /// reports not ready. `None` on community SQLite hosts.
     pub writer_fence: Option<Arc<tenkai::writer_fence::WriterFence>>,
     /// Executor sets of this server's replicas and runtimes (ADR 0057).
     /// `/readyz` names peers whose set differs from this replica's.
