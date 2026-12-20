@@ -132,6 +132,25 @@ impl Inner {
             .iter()
             .map(|kind| (*kind).to_owned())
             .collect();
+        // A tenant schema dropped between the listing and the query fails
+        // the query (#1626). Its listing then no longer has it, so retry a
+        // few times; anything else fails the sweep.
+        for _ in 0..SWEEP_ATTEMPTS {
+            if let Some(due) = self.due_schemas_once(provider_kinds.clone(), now)? {
+                return Ok(due);
+            }
+        }
+        Err(StoreError::Postgres(format!(
+            "tenant schemas kept disappearing during the export sweep ({SWEEP_ATTEMPTS} attempts)"
+        )))
+    }
+
+    /// One sweep, or `None` when a listed schema vanished before its query.
+    fn due_schemas_once(
+        &self,
+        provider_kinds: Vec<String>,
+        now: i64,
+    ) -> Result<Option<Vec<String>>> {
         self.with_writer_schema("public", move |tx| {
             let schemas: Vec<String> = tx
                 .query(
@@ -147,7 +166,7 @@ impl Inner {
                 .map(|row| row.get(0))
                 .collect();
             if schemas.is_empty() {
-                return Ok(Vec::new());
+                return Ok(Some(Vec::new()));
             }
             // Same due rule as the claim: undelivered, attempt time reached,
             // and no live claim. Names come from the catalog, so quote them.
@@ -166,8 +185,16 @@ impl Inner {
                 })
                 .collect::<Vec<_>>()
                 .join(" UNION ALL ");
-            let rows = tx.query(&sql, &[&provider_kinds, &now]).map_err(pg)?;
-            Ok(rows.into_iter().map(|row| row.get(0)).collect())
+            // A savepoint, so a vanished schema leaves the transaction usable
+            // for the writer check before commit.
+            let mut savepoint = tx.transaction().map_err(pg)?;
+            let rows = match savepoint.query(&sql, &[&provider_kinds, &now]) {
+                Ok(rows) => rows,
+                Err(error) if vanished(&error) => return Ok(None),
+                Err(error) => return Err(pg(error)),
+            };
+            savepoint.commit().map_err(pg)?;
+            Ok(Some(rows.into_iter().map(|row| row.get(0)).collect()))
         })
     }
 
@@ -333,4 +360,16 @@ impl Inner {
                 .collect())
         })
     }
+}
+
+/// How often the export sweep retries after a tenant schema vanished.
+const SWEEP_ATTEMPTS: usize = 3;
+
+/// The error a query gets when a schema or table it names was dropped.
+fn vanished(error: &postgres::Error) -> bool {
+    use postgres::error::SqlState;
+    matches!(
+        error.code(),
+        Some(code) if *code == SqlState::UNDEFINED_TABLE || *code == SqlState::INVALID_SCHEMA_NAME
+    )
 }
