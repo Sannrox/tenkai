@@ -60,7 +60,11 @@ fn live_postgres_catalog_matches_sqlite_contract_and_isolates_tenants() {
         .execute_action(
             Some(&tenant_a),
             ACTION_SUBSCRIBE,
-            HashMap::from([("id".into(), "tenkai:env:missing".into())]),
+            // A valid payload, so the lookup of the missing target is what fails.
+            HashMap::from([
+                ("id".into(), "tenkai:env:missing".into()),
+                ("channel_id".into(), "tenkai:channel:missing".into()),
+            ]),
             true,
         )
         .unwrap_err();
