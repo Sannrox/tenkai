@@ -43,7 +43,9 @@ envelope to the last final `v*` tag the same way
 
 Before review, run `make validate` and the focused tests for the change.
 `make validate` runs every `scripts/validate-*.sh`. Clippy matches
-`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`.
+`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`,
+plus a library-only pass that rejects `unwrap`, `expect`, `panic!`, and
+`unsafe` unless the site carries `#[expect(<lint>, reason = "...")]`.
 The CI `Proto breaking` job runs `buf breaking` (rules in `proto/buf.yaml`)
 against the last final `v*` tag. The `Schema breaking` job compares
 `api/tenkai-http-v1.schema.json` and `api/tenkai-command-result-v1.schema.json`

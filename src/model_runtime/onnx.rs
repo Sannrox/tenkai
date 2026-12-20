@@ -247,6 +247,10 @@ pub struct FakeOnnxEngine {
     pub last_resources: Mutex<Option<OnnxResources>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake fails the calling test"
+)]
 impl OnnxScoringEngine for FakeOnnxEngine {
     fn start_candidate(&self, request: &OnnxEngineRequest) -> Result<EngineHandle> {
         require_loopback_bind(&request.start.bind_host, request.start.port)?;
@@ -318,6 +322,10 @@ pub struct RecordingSummarySink {
     pub exports: Mutex<Vec<(String, serde_json::Value)>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test recorder: a poisoned recorder fails the calling test"
+)]
 impl PredictionSummarySink for RecordingSummarySink {
     fn export(&self, path: &str, summary: &serde_json::Value) -> Result<()> {
         self.exports

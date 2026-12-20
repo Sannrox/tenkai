@@ -154,6 +154,10 @@ struct AdmissionGuard {
 }
 
 impl AdmissionGuard {
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state"
+    )]
     fn finish(mut self, succeeded: bool) {
         self.state.lock().expect("reconciler state lock").finish(
             &self.environment,
@@ -166,6 +170,10 @@ impl AdmissionGuard {
 }
 
 impl Drop for AdmissionGuard {
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state"
+    )]
     fn drop(&mut self) {
         if !self.completed {
             self.state.lock().expect("reconciler state lock").finish(
@@ -198,6 +206,10 @@ pub(super) async fn run(request: TickRequest<'_>) -> Result<TickReport> {
     run_admitted(&request, ctx).await
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state; the tick owns its semaphore and never closes it"
+)]
 async fn run_admitted(request: &TickRequest<'_>, ctx: Ctx) -> Result<TickReport> {
     // A tenant hub's process-level context holds no tenant, so the periodic
     // tick has no environments of its own to reconcile; its catalog reads
@@ -386,6 +398,10 @@ async fn resolve_allowed_environments(
     Ok(names)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned reconciler lock means a tick panicked mid-update; stop rather than schedule from torn state"
+)]
 async fn refresh_environment_index(
     ctx: &mut Ctx,
     index: &Mutex<EnvironmentIndex>,

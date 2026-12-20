@@ -643,13 +643,13 @@ pub fn load(path: &Path) -> Result<LoadedManifest> {
         .canonicalize()
         .with_context(|| format!("resolving workdir {:?}", manifest.deploy.workdir))?;
     if manifest.product.kind == ProductKind::RoutingConfig {
+        let routing = manifest
+            .routing
+            .as_ref()
+            .context("a routing_config product declares no [routing] table")?;
         crate::routing::load_and_validate(
-            &workdir.join(&manifest.routing.as_ref().expect("validated routing").config),
-            &manifest
-                .routing
-                .as_ref()
-                .expect("validated routing")
-                .allowed_providers,
+            &workdir.join(&routing.config),
+            &routing.allowed_providers,
         )?;
     }
     if manifest.product.kind == ProductKind::ModelRuntime {

@@ -206,22 +206,15 @@ impl EmbeddedStore {
                 .optional()?,
                 "object",
             )?;
-            anyhow::ensure!(
-                previous.is_some(),
-                "embedded object {} does not exist",
-                object.id
-            );
+            let Some(previous) = previous else {
+                anyhow::bail!("embedded object {} does not exist", object.id);
+            };
             tx.execute(
                 "UPDATE embedded_objects SET kind=?2,payload=?3 WHERE id=?1",
                 params![object.id, object.kind, object.encode_to_vec()],
             )?;
             replace_object_properties(&tx, object)?;
-            record_changes(
-                &tx,
-                previous.as_ref().expect("existing object checked"),
-                object,
-                &self.principal,
-            )?;
+            record_changes(&tx, &previous, object, &self.principal)?;
         }
         for event in events {
             enqueue_provider_event_in(&tx, event).map_err(anyhow::Error::from)?;

@@ -216,6 +216,7 @@ fn drain(mut stream: impl std::io::Read) -> Drained {
 /// Run `scanner` on the archive and its chunk store. The deadline covers the
 /// scanner and anything it leaves holding its output: on timeout its whole
 /// process group is killed.
+#[expect(unsafe_code, reason = "killing a process group has no std API")]
 pub fn scan(
     scanner: &Path,
     archive: &Path,

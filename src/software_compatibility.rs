@@ -842,8 +842,9 @@ fn check_contracts(
                 contract: contract.clone(),
             }),
             1 => {
-                let provided = *satisfying.values().next().expect("one satisfying offer");
-                if let ContractOfferSource::Deployed { release, .. } = provided.source {
+                if let Some(provided) = satisfying.values().next()
+                    && let ContractOfferSource::Deployed { release, .. } = provided.source
+                {
                     satisfied_by.insert(contract.clone(), release.to_string());
                 }
                 None

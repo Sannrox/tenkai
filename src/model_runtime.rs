@@ -408,9 +408,9 @@ fn endpoint_host(endpoint: &str) -> &str {
 
 fn artifact_digest_hex(value: &str) -> Result<&str> {
     validate_artifact_digest(value)?;
-    Ok(value
+    value
         .strip_prefix("sha256:")
-        .expect("validated digest has sha256: prefix"))
+        .context("artifact digest has no sha256: prefix")
 }
 
 /// Content-addressed weight cache outside the operational SQLite database.

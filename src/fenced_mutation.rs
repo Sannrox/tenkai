@@ -290,7 +290,7 @@ pub async fn run(
         };
     }
     fence.refresh().await?;
-    let status = status.expect("completed command has an exit status");
+    let status = status.context("completed command has no exit status")?;
     if status.success() {
         return Ok(Ok(()));
     }
@@ -329,6 +329,10 @@ pub fn with_mutation_lock<T>(
 /// `authorize` runs after the lock is held and before `work`; when it fails,
 /// `work` never runs. This mirrors the shell guard's ready/go exchange, so a
 /// waiter that lost its fence while queued on the lock cannot mutate.
+#[expect(
+    unsafe_code,
+    reason = "flock and process-group signals have no std API"
+)]
 pub fn with_mutation_lock_authorized<T>(
     lock_path: &Path,
     authorize: impl FnOnce() -> Result<()>,
@@ -394,6 +398,10 @@ pub async fn guard(mutation: MutationCommand<'_>, generation: u64) -> u8 {
 /// Take the mutation lock, wait for the controller's go, and run the
 /// deployment command, returning its exit status. An error is the guard's
 /// own failure, never the command's.
+#[expect(
+    unsafe_code,
+    reason = "flock and process-group signals have no std API"
+)]
 pub async fn supervise(
     mutation: MutationCommand<'_>,
     generation: u64,
@@ -498,6 +506,10 @@ pub async fn supervise(
     Ok(status)
 }
 
+#[expect(
+    unsafe_code,
+    reason = "flock and process-group signals have no std API"
+)]
 async fn wait_for_process_group_exit(process_group: i32) -> Result<()> {
     loop {
         if unsafe { libc::kill(-process_group, 0) } != 0 {

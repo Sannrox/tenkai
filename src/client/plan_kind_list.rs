@@ -49,17 +49,27 @@ impl Default for PlanKindListTick {
     }
 }
 
+// The cell slot holds a whole value, so a poisoned lock is taken over.
 impl PlanKindListTick {
     pub(super) fn begin(&self) {
-        *self.cell.lock().expect("plan kind-list tick lock") = Some(Arc::new(OnceCell::new()));
+        *self
+            .cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(OnceCell::new()));
     }
 
     pub(super) fn end(&self) {
-        *self.cell.lock().expect("plan kind-list tick lock") = None;
+        *self
+            .cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub(super) fn tick_cell(&self) -> Option<PlanKindListCell> {
-        self.cell.lock().expect("plan kind-list tick lock").clone()
+        self.cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 

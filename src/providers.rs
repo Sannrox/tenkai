@@ -732,12 +732,18 @@ pub struct LocalEventSink {
 
 impl LocalEventSink {
     pub fn received(&self) -> Vec<ProviderEvent> {
-        self.received.lock().expect("local sink mutex").clone()
+        self.received
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     async fn receive(&self, event: &ProviderEvent) -> Result<(), ProviderError> {
         event.validate()?;
-        let mut received = self.received.lock().expect("local sink mutex");
+        let mut received = self
+            .received
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !received.iter().any(|stored| stored.id == event.id) {
             received.push(event.clone());
         }

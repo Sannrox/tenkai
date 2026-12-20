@@ -226,16 +226,11 @@ impl ServerConfig {
                 )
             },
         ));
-        tokens.extend(self.runtime_assignments.keys().map(|token| {
+        tokens.extend(self.runtime_assignments.iter().map(|(token, environment)| {
             (
                 token.clone(),
                 PrincipalIdentity {
-                    id: format!(
-                        "runtime:{}",
-                        self.runtime_assignments
-                            .get(token)
-                            .expect("runtime assignment exists")
-                    ),
+                    id: format!("runtime:{environment}"),
                     kind: PrincipalKind::Runtime,
                 },
             )

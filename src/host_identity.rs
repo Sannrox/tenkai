@@ -347,11 +347,10 @@ fn match_host_grants(
     let environment = match scoped.len() {
         0 => None,
         _ if fleet_management => None,
-        1 => {
-            let (environment, extra) = scoped.into_iter().next().expect("one scoped grant");
+        1 => scoped.into_iter().next().map(|(environment, extra)| {
             capabilities.extend(extra);
-            Some(environment.to_string())
-        }
+            environment.to_string()
+        }),
         _ => {
             let scoped_management = scoped
                 .values()
@@ -408,6 +407,10 @@ fn grow_nss_buffer(buf: &mut Vec<u8>) -> bool {
     true
 }
 
+#[expect(
+    unsafe_code,
+    reason = "NSS lookups go through the reentrant libc calls; std has no user or group database API"
+)]
 fn nss_passwd(uid: u32) -> Result<Passwd, AuthError> {
     let mut pwd = unsafe { std::mem::zeroed::<libc::passwd>() };
     let mut result = std::ptr::null_mut();
@@ -452,6 +455,10 @@ fn nss_passwd(uid: u32) -> Result<Passwd, AuthError> {
     })
 }
 
+#[expect(
+    unsafe_code,
+    reason = "NSS lookups go through the reentrant libc calls; std has no user or group database API"
+)]
 fn nss_groups(user: &str, gid: u32) -> Result<Vec<String>, AuthError> {
     let user_c = std::ffi::CString::new(user)
         .map_err(|_| AuthError::Unauthorized("passwd user name is not a C string".into()))?;
@@ -497,6 +504,10 @@ fn nss_groups(user: &str, gid: u32) -> Result<Vec<String>, AuthError> {
     Ok(names)
 }
 
+#[expect(
+    unsafe_code,
+    reason = "NSS lookups go through the reentrant libc calls; std has no user or group database API"
+)]
 fn nss_group_name(gid: libc::gid_t) -> Result<Option<String>, AuthError> {
     let mut grp = unsafe { std::mem::zeroed::<libc::group>() };
     let mut result = std::ptr::null_mut();
@@ -637,8 +648,12 @@ pub fn apply_host_socket_permissions(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[expect(
+    unsafe_code,
+    reason = "NSS lookups go through the reentrant libc calls; std has no user or group database API"
+)]
 fn viewer_group_gid() -> std::io::Result<Option<u32>> {
-    let name = std::ffi::CString::new(VIEWER_GROUP).expect("viewer group name is a C string");
+    let name = std::ffi::CString::new(VIEWER_GROUP)?;
     let mut grp = unsafe { std::mem::zeroed::<libc::group>() };
     let mut result = std::ptr::null_mut();
     let mut buf = vec![0u8; NSS_BUF_START];

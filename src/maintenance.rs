@@ -189,18 +189,24 @@ pub fn evaluate(windows: &[Window], now: DateTime<Utc>) -> Eligibility {
             closes_at: i64::MAX,
         };
     }
+    let mut zones = Vec::with_capacity(windows.len());
     for window in windows {
         if let Err(error) = window.validate() {
             return Eligibility::Invalid {
                 detail: error.to_string(),
             };
         }
+        let Ok(tz) = window.timezone.parse::<Tz>() else {
+            return Eligibility::Invalid {
+                detail: format!("unknown IANA timezone {:?}", window.timezone),
+            };
+        };
+        zones.push(tz);
     }
 
     let mut open = Vec::new();
     let mut current_invalid = None;
-    for window in windows {
-        let tz = window.timezone.parse::<Tz>().expect("window validated");
+    for (window, &tz) in windows.iter().zip(&zones) {
         let local_date = now.with_timezone(&tz).date_naive();
         for offset in -7_i64..=0 {
             let Some(date) = local_date.checked_add_signed(Duration::days(offset)) else {
@@ -245,8 +251,7 @@ pub fn evaluate(windows: &[Window], now: DateTime<Utc>) -> Eligibility {
         }
     } else {
         let mut next = Vec::new();
-        for window in windows {
-            let tz = window.timezone.parse::<Tz>().expect("window validated");
+        for (window, &tz) in windows.iter().zip(&zones) {
             let local_date = now.with_timezone(&tz).date_naive();
             for offset in 0_i64..=7 {
                 let Some(date) = local_date.checked_add_signed(Duration::days(offset)) else {

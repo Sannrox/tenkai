@@ -116,6 +116,7 @@ fn require_owner_only(path: &Path) -> Result<()> {
     require_owner_only_meta(&metadata, path)
 }
 
+#[expect(unsafe_code, reason = "geteuid has no std API")]
 fn require_owner_only_meta(metadata: &std::fs::Metadata, path: &Path) -> Result<()> {
     // SAFETY: geteuid is always defined on Unix and has no preconditions.
     let euid = unsafe { libc::geteuid() };

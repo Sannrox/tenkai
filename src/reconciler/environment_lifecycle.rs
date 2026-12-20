@@ -401,10 +401,11 @@ async fn execute(
             }
         }
     }
-    let reason = request
-        .policy
-        .unapproved_development_reason
-        .expect("authorization was classified as an embedded local-development bypass");
+    // Fail closed: past this point only a recorded development bypass may
+    // execute an unapproved plan.
+    let Some(reason) = request.policy.unapproved_development_reason else {
+        bail!("plan {plan_id} has neither an approval nor a recorded development bypass");
+    };
     execute_authorized(
         ctx,
         request.environment,

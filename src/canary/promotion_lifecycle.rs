@@ -245,10 +245,13 @@ pub(crate) async fn fenced_put_objects(
     if objects.is_empty() {
         return Ok(());
     }
-    if objects.len() == 1 {
-        fenced_put(ctx, locks, objects.into_iter().next().expect("len 1")).await?;
-        return Ok(());
-    }
+    let objects = match <[Object; 1]>::try_from(objects) {
+        Ok([object]) => {
+            fenced_put(ctx, locks, object).await?;
+            return Ok(());
+        }
+        Err(objects) => objects,
+    };
     let Some((guard, others)) = locks.split_first() else {
         for object in objects {
             ctx.put(object).await?;

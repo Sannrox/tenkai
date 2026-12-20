@@ -237,7 +237,7 @@ pub fn install(
     for entry in pending {
         let bytes = bundle
             .entry(&entry.path)
-            .expect("preflight listed this host binary");
+            .context("the bundle no longer holds a host binary its preflight listed")?;
         publish_host(&dest.join(&entry.name), bytes, entry)?;
         installed.push(InstalledHostBinary {
             name: entry.name.clone(),

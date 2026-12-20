@@ -54,9 +54,9 @@ pub fn sqlite_user_version(path: &std::path::Path) -> anyhow::Result<u32> {
         "{} is not a SQLite database",
         path.display()
     );
-    Ok(u32::from_be_bytes(
-        header[60..64].try_into().expect("header slice is 4 bytes"),
-    ))
+    Ok(u32::from_be_bytes([
+        header[60], header[61], header[62], header[63],
+    ]))
 }
 
 /// Spoke and embedded hosts refuse a process-level Postgres URL (ADR 0029).

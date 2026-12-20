@@ -230,11 +230,14 @@ impl KmipKeyProvider {
 
 impl KeyProvider for KmipKeyProvider {
     fn describe(&self) -> ProviderDescription {
+        // Describing reads one id; a poisoned lock still holds a whole one.
         let kek_id = self
+            .inner
             .lock()
-            .ok()
-            .map(|inner| inner.current.id.clone())
-            .unwrap_or_else(|| KeyId::new("unknown").expect("id"));
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .current
+            .id
+            .clone();
         ProviderDescription {
             kind: ProviderKind::Kmip,
             kek_id,
@@ -939,15 +942,15 @@ struct LabKey {
 type LabKeys = Mutex<HashMap<String, LabKey>>;
 
 /// Loopback KMIP 1.4 TTLV lab endpoint for tests.
-pub fn serve_lab_endpoint(listener: TcpListener) -> SocketAddr {
-    let addr = listener.local_addr().expect("lab kmip addr");
+pub fn serve_lab_endpoint(listener: TcpListener) -> std::io::Result<SocketAddr> {
+    let addr = listener.local_addr()?;
     thread::spawn(move || {
         let keys = LabKeys::default();
         for stream in listener.incoming().flatten() {
             let _ = handle_lab_client(stream, &keys);
         }
     });
-    addr
+    Ok(addr)
 }
 
 fn handle_lab_client(mut stream: TcpStream, keys: &LabKeys) -> Result<(), KeyError> {
@@ -1217,7 +1220,7 @@ mod tests {
     #[test]
     fn kmip_lab_endpoint_covers_wrap_unwrap_rotate_describe_and_revoke() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("lab kmip bind");
-        let endpoint = serve_lab_endpoint(listener);
+        let endpoint = serve_lab_endpoint(listener).expect("lab kmip addr");
         let provider =
             KmipKeyProvider::open(endpoint, RuntimeProfile::Production).expect("open kmip");
         let described = provider.describe();
@@ -1243,6 +1246,7 @@ mod tests {
 
     fn lab() -> SocketAddr {
         serve_lab_endpoint(TcpListener::bind("127.0.0.1:0").expect("lab kmip bind"))
+            .expect("lab kmip addr")
     }
 
     fn open_lab(endpoint: SocketAddr) -> Result<KmipKeyProvider, KeyError> {

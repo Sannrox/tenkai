@@ -38,6 +38,10 @@ pub struct FakeMlxEngine {
     pub last_start: Mutex<Option<EngineStartRequest>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "test fake: a poisoned fake fails the calling test"
+)]
 impl InferenceEngineProcess for FakeMlxEngine {
     fn start_candidate(&self, request: &EngineStartRequest) -> Result<EngineHandle> {
         require_loopback_bind(&request.bind_host, request.port)?;
@@ -111,7 +115,10 @@ impl MlxLmServerLauncher {
     /// Whether the candidate for `generation` that this launcher started is
     /// still running; `None` when this launcher did not start it.
     fn child_running(&self, generation: &str) -> Result<Option<bool>> {
-        let mut children = self.children.lock().expect("mlx children lock");
+        let mut children = self
+            .children
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match children.get_mut(generation) {
             Some(child) => Ok(Some(child.try_wait()?.is_none())),
             None => Ok(None),
@@ -254,7 +261,7 @@ impl InferenceEngineProcess for MlxLmServerLauncher {
         if let Some(mut replaced) = self
             .children
             .lock()
-            .expect("mlx children lock")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(request.generation_id.clone(), child)
         {
             let _ = replaced.kill();
@@ -318,7 +325,7 @@ impl InferenceEngineProcess for MlxLmServerLauncher {
         let child = self
             .children
             .lock()
-            .expect("mlx children lock")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&handle.generation_id);
         if let Some(mut child) = child {
             // Unreaped, so the PID cannot have been reused.

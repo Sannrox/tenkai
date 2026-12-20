@@ -357,6 +357,7 @@ pub fn is_memory_backed(f_type: i64) -> bool {
 }
 
 /// Refuse `path` unless it is on memory-backed storage.
+#[expect(unsafe_code, reason = "statfs has no std API")]
 pub fn require_memory_backed(path: &std::path::Path) -> Result<()> {
     use std::os::unix::ffi::OsStrExt as _;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())?;

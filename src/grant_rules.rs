@@ -505,8 +505,8 @@ impl StoredGrants {
 
     /// Check the generation every `interval` on a background thread, until
     /// this handle is dropped. A failed check keeps the last rules and is
-    /// retried at the next interval.
-    pub fn spawn_refresher(self: &Arc<Self>, interval: Duration) {
+    /// retried at the next interval. Fails when the thread cannot start.
+    pub fn spawn_refresher(self: &Arc<Self>, interval: Duration) -> std::io::Result<()> {
         let weak: Weak<Self> = Arc::downgrade(self);
         std::thread::Builder::new()
             .name("tenkai-grant-rules".into())
@@ -523,7 +523,7 @@ impl StoredGrants {
                     }
                 }
             })
-            .expect("spawning the grant rule refresher");
+            .map(drop)
     }
 }
 
@@ -572,6 +572,10 @@ fn decode(value: &str, raw: &str) -> std::result::Result<StoredGrantRule, String
 /// this run uses alone. `put_row(value, row)` stores a raw row and moves the
 /// generation, as a newer release would.
 #[cfg(any(test, feature = "test-support"))]
+#[expect(
+    clippy::unwrap_used,
+    reason = "store contract test support: a broken expectation fails the calling test"
+)]
 pub fn assert_grant_rule_store_contract(
     store: Arc<dyn GrantRuleStore>,
     other: Arc<dyn GrantRuleStore>,

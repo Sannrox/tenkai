@@ -2,6 +2,13 @@
 //! approval policy, releases written to a workdir, plans with host steps, and
 //! approval envelopes.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test support behind the test-support feature: a broken fixture fails the calling test"
+)]
+
 use std::path::Path;
 
 use base64::Engine as _;

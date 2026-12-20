@@ -324,6 +324,10 @@ pub struct IdentityDirectory {
     replayed: Mutex<BTreeMap<String, i64>>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned mapping or replay lock fails stop: trust state is never read past a panic"
+)]
 impl IdentityDirectory {
     pub fn new() -> Self {
         Self::default()

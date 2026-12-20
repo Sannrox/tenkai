@@ -503,6 +503,7 @@ pub fn weight_cache_from_env() -> Result<Option<WeightCache>> {
     }
 }
 
+#[expect(unsafe_code, reason = "getrusage has no std API")]
 pub fn peak_rss_bytes() -> Result<u64> {
     // SAFETY: `usage` is a zeroed `rusage` written only by getrusage.
     unsafe {

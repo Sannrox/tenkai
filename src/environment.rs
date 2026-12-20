@@ -124,16 +124,17 @@ pub(crate) fn with_tenant_retirement(
     configuration_json: &str,
     retirement: &EnvironmentRetirement,
 ) -> Result<String> {
-    let mut value = serde_json::from_str::<serde_json::Value>(configuration_json)
-        .unwrap_or_else(|_| serde_json::json!({ "configuration": configuration_json }));
-    if !value.is_object() {
-        value = serde_json::json!({ "configuration": value });
-    }
-    value.as_object_mut().expect("object value").insert(
+    let wrapped = |value| serde_json::Map::from_iter([("configuration".to_string(), value)]);
+    let mut object = match serde_json::from_str::<serde_json::Value>(configuration_json) {
+        Ok(serde_json::Value::Object(object)) => object,
+        Ok(other) => wrapped(other),
+        Err(_) => wrapped(serde_json::Value::String(configuration_json.into())),
+    };
+    object.insert(
         TENANT_RETIREMENT_KEY.into(),
         serde_json::to_value(retirement)?,
     );
-    Ok(serde_json::to_string(&value)?)
+    Ok(serde_json::to_string(&object)?)
 }
 
 pub fn retirement_from_object(object: &Object) -> Option<EnvironmentRetirement> {
@@ -859,7 +860,7 @@ pub(crate) async fn record_deployment_observation(
         None
     };
     let mut provider_events = Vec::new();
-    if !webhook_endpoints.is_empty() {
+    if let Some(webhook_plan) = &plan {
         let source_revision =
             crate::deploy_webhook::source_revision(ctx, &observation.step.release_id).await;
         let summary = classified.as_ref().and_then(|cause| {
@@ -867,7 +868,7 @@ pub(crate) async fn record_deployment_observation(
         });
         provider_events.extend(crate::deploy_webhook::records_for_observation(
             &webhook_endpoints,
-            plan.as_ref().expect("webhooks load Plan"),
+            webhook_plan,
             observation.step,
             observation.status,
             deployment.updated,
@@ -920,11 +921,12 @@ pub(crate) async fn record_deployment_observation(
             },
         },
     )];
+    // `environment_changed` implies the load above, so this is `Some` exactly
+    // when the Environment object must be written.
+    let changed_environment = environment.filter(|_| environment_changed);
     let update_result = if !provider_events.is_empty() || ctx.is_embedded() || ctx.has_catalog() {
         let mut objects = vec![deployment];
-        if environment_changed {
-            objects.push(environment.expect("an Environment transition loads its object"));
-        }
+        objects.extend(changed_environment);
         ctx.guarded_update_objects_with_provider_events(
             &objects,
             crate::apply::ENVIRONMENT_LEASE_NAMESPACE,
@@ -935,13 +937,8 @@ pub(crate) async fn record_deployment_observation(
         )
         .await
     } else {
-        if environment_changed {
-            guarded_update(
-                ctx,
-                lease,
-                environment.expect("an Environment transition loads its object"),
-            )
-            .await?;
+        if let Some(environment) = changed_environment {
+            guarded_update(ctx, lease, environment).await?;
         }
         guarded_update(ctx, lease, deployment).await
     };
@@ -4234,6 +4231,10 @@ async fn product_config_views(
     Ok(views)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a string-to-string map always encodes as JSON"
+)]
 fn persist_product_overlays(
     env_obj: &mut Object,
     product: &str,
@@ -4467,6 +4468,10 @@ pub async fn list_environment_values(ctx: &mut Ctx, env: &str) -> Result<BTreeMa
     environment_values(&environment(ctx, env).await?)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a string-to-string map always encodes as JSON"
+)]
 fn persist_environment_values(env_obj: &mut Object, values: &BTreeMap<String, String>) {
     if values.is_empty() {
         env_obj.properties.remove(ENVIRONMENT_VALUES);

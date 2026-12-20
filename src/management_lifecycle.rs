@@ -49,6 +49,7 @@ pub fn remote_catalog_state_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+#[expect(unsafe_code, reason = "geteuid has no std API")]
 fn prepare_catalog_state_dir(dir: &Path) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     loop {

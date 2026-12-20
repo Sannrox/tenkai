@@ -355,6 +355,10 @@ pub fn check_baseline(report: &BudgetReport, baseline: &FleetBaseline) -> Result
 /// reconciler evaluates the whole fleet, and a later tick with no change
 /// skips every environment that was Current and nothing touched since.
 #[cfg(any(test, feature = "test-support"))]
+#[expect(
+    clippy::panic,
+    reason = "budget harness assertion: a run without samples fails the check"
+)]
 pub fn assert_steady_tick(plan: &WorkloadPlan, report: &BudgetReport) {
     let due = plan
         .members
@@ -394,6 +398,7 @@ async fn sample_tick(reconciler: &Reconciler, store: &impl StoreProbe) -> Result
     })
 }
 
+#[expect(unsafe_code, reason = "getrusage has no std API")]
 fn resource_usage() -> Result<(u64, u64)> {
     // SAFETY: `usage` is a zeroed `rusage` written only by getrusage.
     unsafe {

@@ -360,7 +360,9 @@ fn load_oidc_extension(
         })
         .transpose()?;
     if let Some(stored) = &stored_grants {
-        stored.spawn_refresher(tenkai::grant_rules::REFRESH_INTERVAL);
+        stored
+            .spawn_refresher(tenkai::grant_rules::REFRESH_INTERVAL)
+            .context("starting the grant rule refresher")?;
     }
     // The file's status; `/healthz` combines it with the stored rules on
     // each request (#836), so a removed stored rule stops counting.
@@ -403,7 +405,8 @@ fn load_oidc_extension(
         .map_err(|_| anyhow::anyhow!("OIDC key loading thread panicked"))?
         .context("loading OIDC signing keys")?;
     let keys = Arc::new(keys);
-    let refresh = spawn_refresher(keys.clone(), Duration::from_secs(config.jwks_refresh_secs));
+    let refresh = spawn_refresher(keys.clone(), Duration::from_secs(config.jwks_refresh_secs))
+        .context("starting the OIDC JWKS refresher")?;
     let issuer = config.issuer.clone();
     let oidc_client = OidcClientDiscovery::from_config(&config);
     let mut extension = OidcAuthExtension::new(config, keys, Some(refresh), require_tenant)

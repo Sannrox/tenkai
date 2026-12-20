@@ -116,8 +116,8 @@ pub fn parse_public_key_hex(hex: &str) -> Result<[u8; 32]> {
         bail!("hub HA qualification public key must be 64 hexadecimal characters");
     }
     let mut key = [0u8; 32];
-    for (i, chunk) in hex.as_bytes().chunks(2).enumerate() {
-        key[i] = u8::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16)
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
             .map_err(|_| anyhow::anyhow!("hub HA qualification public key is not hex"))?;
     }
     Ok(key)

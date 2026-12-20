@@ -95,12 +95,13 @@ impl PostgresHubWriterLease {
             .inner
             .lock()
             .map_err(|_| tenkai::storage::StoreError::Poisoned)?;
-        if slot.is_none() {
-            *slot = Some(postgres_imp::Inner::connect(&self.url)?);
-        }
-        let result = work(slot.as_ref().expect("connected above"));
-        if result.is_err() {
-            *slot = None;
+        let connection = match slot.take() {
+            Some(connection) => connection,
+            None => postgres_imp::Inner::connect(&self.url)?,
+        };
+        let result = work(&connection);
+        if result.is_ok() {
+            *slot = Some(connection);
         }
         result
     }

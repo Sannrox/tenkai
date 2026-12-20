@@ -79,6 +79,7 @@ fn read_with(name: &str, env: impl Fn(&str) -> Option<String>) -> Result<Option<
     }
 }
 
+#[expect(unsafe_code, reason = "geteuid has no std API")]
 fn read_secret_file(name: &str, path: &Path) -> Result<String> {
     use std::io::Read as _;
     let resolved = path

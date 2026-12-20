@@ -1,5 +1,9 @@
 use super::*;
 
+#[expect(
+    clippy::expect_used,
+    reason = "StoredObject holds only strings, integers, and a string-keyed map, so JSON encoding cannot fail"
+)]
 pub fn encode_object(object: &Object) -> String {
     serde_json::to_string(&StoredObject::from_proto(object)).expect("object json")
 }

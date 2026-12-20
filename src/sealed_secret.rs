@@ -533,6 +533,10 @@ fn instance_records(env_obj: &Object, instance: &str) -> Result<InstanceRecords>
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "plain data with string keys always encodes as JSON"
+)]
 fn persist_instance_records(env_obj: &mut Object, instance: &str, records: &InstanceRecords) {
     let property = format!("{PROPERTY_PREFIX}{instance}");
     if records.is_empty() {

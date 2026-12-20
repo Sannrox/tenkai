@@ -258,6 +258,7 @@ impl HostExecutor {
     /// Whether this process can run host steps: the spool directory is a
     /// directory this user owns, others cannot write, and this user can
     /// write, and `systemctl` is installed. `/readyz` reports the result.
+    #[expect(unsafe_code, reason = "geteuid has no std API")]
     pub fn check_ready(&self) -> Result<()> {
         let metadata = std::fs::symlink_metadata(&self.spool_dir)
             .with_context(|| format!("reading {SPOOL_DIR_ENV} {}", self.spool_dir.display()))?;

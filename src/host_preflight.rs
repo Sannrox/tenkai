@@ -212,6 +212,7 @@ fn outcome(check: String, result: Result<String, String>) -> CheckResult {
 }
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "statvfs has no std API")]
 fn free_bytes(path: &Path) -> Result<u64, String> {
     use std::os::unix::ffi::OsStrExt as _;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
