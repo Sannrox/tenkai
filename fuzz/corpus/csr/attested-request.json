@@ -1,0 +1,9 @@
+{
+  "attestation": {
+    "algorithm": "ecdsa-p256-sha256",
+    "schema": "tenkai.runner-attestation.v2",
+    "signature": "MEQCIGgqdOlDuK+SHWwoI7iMDhLLsxWTlVherrMw7w6A2QLoAiBFIEnaSU0Hs1v94dA5jhVf0Td7SEw0LJocuBD5coVKQw==",
+    "statement": "eyJlbnZpcm9ubWVudCI6ImZ1enoiLCJjaGVja2VkX2F0IjoxNzg5OTk5OTk5MDAwLCJwYXNzZWQiOnRydWUsImNoZWNrcyI6W3siY2hlY2siOiJvcyIsInBhc3NlZCI6dHJ1ZSwicmVhc29uIjoibGludXgifV0sImZhY3RzIjp7Im9zIjoibGludXgifSwia2V5X2ZpbmdlcnByaW50Ijoic2hhMjU2OmNmMzEyYWYwMDM0ODRjZmU2ZDg3NjhiYTJjMjU3M2RiYTA1NzY2MmNiMmQ3NWEyNWQ1MzkxOGIxYjI4ZjNjYzciLCJoYXJkd2FyZV9iYWNrZWQiOmZhbHNlfQ=="
+  },
+  "csr": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBBTCBrAIBADAhMR8wHQYDVQQDDBZyY2dlbiBzZWxmIHNpZ25lZCBjZXJ0MFkw\nEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEw10Q0iXRFKilKNiesgrkkPg/MT4yQSsi\ngHsUnYkrrWDP5XJiWZnewV9eTn7vCq8cIrrdTgfpcG+bhNi+yfMOL6ApMCcGCSqG\nSIb3DQEJDjEaMBgwFgYDVR0RBA8wDYILZnV6ei1ydW5uZXIwCgYIKoZIzj0EAwID\nSAAwRQIhAKv3F2WJzzgS9Kf8LhyHwcxb9i81Be9RbvHtqlew95mWAiBeerTRfpYG\n1MiwiRSEu+RNmh3nXOIzTGgy5Kaks9mNiw==\n-----END CERTIFICATE REQUEST-----\n"
+}

@@ -24,3 +24,9 @@ id_ed25519
 
 # Release test bytecode (scripts/tests/)
 __pycache__/
+
+# Fuzz build output and crashing inputs (fuzz/, #1611)
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/coverage/
+/fuzz/generated/

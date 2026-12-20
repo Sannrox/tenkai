@@ -1,0 +1,51 @@
+[package]
+name = "tenkai-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+# Its own workspace, so libFuzzer and the nightly toolchain stay out of the
+# stable root workspace. Run with `cargo +nightly fuzz run <target>`; the
+# scheduled job runs `scripts/ci/fuzz.py`.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+name = "tenkai_fuzz"
+path = "src/lib.rs"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+tenkai = { path = ".." }
+
+[[bin]]
+name = "evidence"
+path = "fuzz_targets/evidence.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "runtime_frames"
+path = "fuzz_targets/runtime_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "csr"
+path = "fuzz_targets/csr.rs"
+test = false
+doc = false
+bench = false

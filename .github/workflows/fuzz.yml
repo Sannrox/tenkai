@@ -1,0 +1,44 @@
+name: Fuzz
+
+# Coverage-guided fuzzing of the untrusted-input parsers (#1611): pushed
+# evidence, delivery manifests, runtime request frames, and runner CSRs.
+# Weekly and on demand only, never a pull request check: libFuzzer needs
+# nightly, and a bounded run per target costs minutes. Saved crashing inputs
+# replay on stable in `cargo test` (tests/fuzz_corpus.rs).
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+        with:
+          toolchain: nightly-2026-12-01
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        run: cargo +nightly-2026-12-01 install cargo-fuzz --version 0.13.2 --locked
+      - name: Fuzz every target
+        run: python3 scripts/ci/fuzz.py --toolchain nightly-2026-12-01 --seconds 300
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
