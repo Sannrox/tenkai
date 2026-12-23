@@ -150,7 +150,8 @@ contract. Unbinding a required contract on an installed dependent is refused
 the same way. Losing an optional provider or unbinding an optional contract
 is allowed and re-renders. A required contract that had
 no matching deployed provider before the plan stays on observation rules. Reused component identities across
-retained products are refused as ambiguous. A binding change re-renders the
+retained products are refused as ambiguous; instances of one
+`instances = "many"` product share theirs. A binding change re-renders the
 dependent as a same-version remediation and is part of plan content identity.
 
 ```json
