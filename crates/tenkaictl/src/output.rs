@@ -66,7 +66,23 @@ pub(crate) fn print_delivery_freezes(
 
 pub(crate) fn print_plan(stored: &plan::Plan) {
     println!("plan id: {}", stored.id);
+    print_plan_state(
+        &stored.state.to_string(),
+        &tenkai::environment::operator_safe_status_detail(stored),
+    );
     print_plan_human(stored);
+}
+
+/// The state of a plan that is no longer waiting to start, with its reason.
+fn print_plan_state(state: &str, detail: &str) {
+    if state == plan::PlanState::Computed.to_string() {
+        return;
+    }
+    if detail.is_empty() {
+        println!("state: {state}");
+    } else {
+        println!("state: {state}: {detail}");
+    }
 }
 
 pub(crate) fn print_plan_human(stored: &plan::Plan) {
@@ -82,6 +98,7 @@ pub(crate) fn print_plan_human(stored: &plan::Plan) {
 /// [`print_plan`] for a plan read from a server.
 pub(crate) fn print_plan_summary(environment: &str, summary: &EnvironmentPlanSummary) {
     println!("plan id: {}", summary.id);
+    print_plan_state(&summary.state, &summary.status_detail);
     print_plan_review(
         environment,
         summary.approval_brief.as_ref(),

@@ -478,6 +478,10 @@ pub struct ReleaseVerificationView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub compatibility: Option<crate::software_compatibility::CompatibilityProfile>,
+    /// Whether the release is recalled, by its own recall or a range. Omitted
+    /// when it is not; `status` is the signature verification alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recalled: bool,
     /// Range that currently recalls this release, when any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = crate::schema_contract::omitted_when_none)]

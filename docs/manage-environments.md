@@ -712,7 +712,7 @@ tenkaictl product webhooks set api --url https://hooks.example.test/product --se
 plan that has not started, such as one created by mistake. The plan fails
 with `withdrawn by <actor> at <time>: <reason>` as its status, leaves pending
 approval, and approve and apply refuse it from then on; approvals already
-collected for it are never usable. Repeating the command returns the same
+collected for it are never usable. `plan show` prints that status. Repeating the command returns the same
 result. A running plan is refused: stop it with `apply cancel`. A plan an
 environment runtime already holds, or one that finished, is refused too.
 Remote mode is `POST /v1/plans/{plan_id}/withdraw`.

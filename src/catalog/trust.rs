@@ -394,6 +394,7 @@ pub(super) fn verification_view(
                 governance_provenance: stored_provenance(release)?,
                 change_set_pin: change_set_pin::stored_projection(release)?,
                 compatibility: None,
+                recalled: false,
                 recall_range: None,
                 recall_range_exclusions: Vec::new(),
             })
@@ -417,6 +418,7 @@ pub(super) fn verification_view(
                 governance_provenance: stored_provenance(release)?,
                 change_set_pin: change_set_pin::stored_projection(release)?,
                 compatibility: None,
+                recalled: false,
                 recall_range: None,
                 recall_range_exclusions: Vec::new(),
             })
@@ -453,6 +455,7 @@ pub async fn inspect_release(ctx: &mut Ctx, spec: &str) -> Result<ReleaseVerific
     let properties = stored_verification_properties(ctx, &release).await?;
     let mut view = verification_view(&release, &properties)?;
     view.compatibility = declared_compatibility(&release, &view.manifest_digest)?;
+    view.recalled = release_is_recalled(ctx, &release.id).await?;
     view.recall_range = super::recall_range::covering_recall_range(ctx, &release.id)
         .await?
         .map(|range| range.label());
