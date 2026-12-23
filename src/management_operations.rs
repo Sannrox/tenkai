@@ -2362,6 +2362,7 @@ impl ManagementOperations {
             &mut ctx,
             environment,
             product,
+            request.instance.as_deref(),
             request.deployed.as_deref(),
             |superseded| management_lifecycle::require_expected_generation(expected, superseded),
         )
@@ -4779,9 +4780,14 @@ impl ManagementOperations {
         let actor = &context.audit_principal();
         self.audit(actor, "plan.adopt.requested")?;
         let mut ctx = self.catalog_ctx(&context)?;
-        let step = crate::plan::adopt_step(&mut ctx, environment, &request.release)
-            .await
-            .map_err(map_plan_lifecycle_error)?;
+        let step = crate::plan::adopt_step(
+            &mut ctx,
+            environment,
+            &request.release,
+            request.instance.as_deref(),
+        )
+        .await
+        .map_err(map_plan_lifecycle_error)?;
         let stored = crate::plan::create_from_steps(&mut ctx, environment, vec![step])
             .await
             .map_err(map_plan_lifecycle_error)?;
@@ -6272,6 +6278,7 @@ mod tests {
             environment: "stage".into(),
             expected_generation,
             product: "api".into(),
+            instance: None,
             deployed: None,
         };
         let generation = current_generation(&ops, &credential, "stage").await;

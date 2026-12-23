@@ -191,12 +191,20 @@ pub(crate) async fn run(
         EnvCommand::Reconcile {
             env,
             product,
+            instance,
             deployed,
             ..
         } => {
             println!(
                 "{}",
-                plan::reconcile_deployment(ctx, &env, &product, deployed.as_deref()).await?
+                plan::reconcile_instance(
+                    ctx,
+                    &env,
+                    &product,
+                    instance.as_deref(),
+                    deployed.as_deref()
+                )
+                .await?
             );
         }
         EnvCommand::Maintenance { command } => {

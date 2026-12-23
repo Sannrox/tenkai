@@ -468,6 +468,7 @@ impl RemoteClient {
         environment: &str,
         product: &str,
         expected_generation: u64,
+        instance: Option<&str>,
         deployed: Option<&str>,
     ) -> anyhow::Result<tenkai::management_lifecycle::ManagementLifecycleResult> {
         self.lifecycle_result(
@@ -485,6 +486,7 @@ impl RemoteClient {
                 environment: environment.to_string(),
                 expected_generation,
                 product: product.to_string(),
+                instance: instance.map(str::to_string),
                 deployed: deployed.map(str::to_string),
             }),
         )
@@ -1242,6 +1244,7 @@ impl RemoteClient {
         environment: &str,
         release: &str,
         expected_generation: u64,
+        instance: Option<&str>,
     ) -> anyhow::Result<tenkai::management_lifecycle::ManagementLifecycleResult> {
         self.lifecycle_result(
             reqwest::Method::POST,
@@ -1257,6 +1260,7 @@ impl RemoteClient {
                 environment: environment.to_string(),
                 expected_generation,
                 release: release.to_string(),
+                instance: instance.map(str::to_string),
             }),
         )
         .await

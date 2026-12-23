@@ -65,6 +65,11 @@ approve a regular plan as the change. The adopt plan needs signed approval,
 embedded and remote. Remote adopt requires `--generation`. After adopt, drift
 and reconcile treat the instance like any other.
 
+When the product runs as several instances in the environment, name one with
+`--instance <name>`. A product name that matches more than one instance is
+refused and the refusal lists them. `env reconcile` below takes the same
+option and refuses the same way.
+
 ## Recover unknown deployment state
 
 If failed cleanup leaves deployment state unknown, reconcile the external

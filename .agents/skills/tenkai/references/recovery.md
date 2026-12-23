@@ -23,6 +23,7 @@ When failed cleanup leaves the external target unknown:
    tenkaictl env reconcile <environment> <product> --deployed <version>
    ```
 
+   Add `--instance <name>` when the product has more than one instance.
    Omit `--deployed` only after verifying that cleanup left no deployed
    version.
 5. Re-inspect the environment, create a fresh plan, and resume normal delivery.

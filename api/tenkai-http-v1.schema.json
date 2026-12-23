@@ -12,6 +12,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "instance": {
+          "description": "Named instance; omitted when the product has only one.",
+          "type": "string"
+        },
         "operation": {
           "type": "string"
         },
@@ -8891,6 +8895,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "instance": {
+          "description": "Named instance; omitted when the product has only one.",
+          "type": "string"
         },
         "operation": {
           "type": "string"

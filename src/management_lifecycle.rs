@@ -794,6 +794,10 @@ pub struct ReconcileDeploymentRequest {
     pub environment: String,
     pub expected_generation: u64,
     pub product: String,
+    /// Named instance; omitted when the product has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
+    pub instance: Option<String>,
     /// The version found deployed; omitted clears the recorded deployment
     /// after cleanup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -913,6 +917,10 @@ pub struct AdoptRequest {
     pub expected_generation: u64,
     /// Catalog pin as `product@version`.
     pub release: String,
+    /// Named instance; omitted when the product has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
+    pub instance: Option<String>,
 }
 
 /// Ask for a plan that re-wraps every sealed value of the environment for

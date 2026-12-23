@@ -290,6 +290,18 @@ pub async fn reconcile_deployment(
     product: &str,
     deployed: Option<&str>,
 ) -> Result<String> {
+    reconcile_instance(ctx, env, product, None, deployed).await
+}
+
+/// [`reconcile_deployment`] for a named instance. `product` may also be the
+/// name of the instance; one that matches several is refused.
+pub async fn reconcile_instance(
+    ctx: &mut Ctx,
+    env: &str,
+    product: &str,
+    instance: Option<&str>,
+    deployed: Option<&str>,
+) -> Result<String> {
     validate_identifier("environment", env)?;
     validate_identifier("product", product)?;
     if crate::apply::environment_lease_status(ctx, env)
@@ -298,10 +310,10 @@ pub async fn reconcile_deployment(
     {
         bail!("environment {env} has an apply in progress");
     }
-    reconcile_deployment_fenced(ctx, env, product, deployed, |_| Ok(())).await
+    reconcile_deployment_fenced(ctx, env, product, instance, deployed, |_| Ok(())).await
 }
 
-/// [`reconcile_deployment`] for a remote caller (#1201): it claims the
+/// [`reconcile_instance`] for a remote caller (#1201): it claims the
 /// environment apply lease, so a held lease refuses it and no apply starts
 /// during the write, and `fence` checks the caller's generation against the
 /// one current before the claim.
@@ -309,6 +321,7 @@ pub async fn reconcile_deployment_fenced(
     ctx: &mut Ctx,
     env: &str,
     product: &str,
+    instance: Option<&str>,
     deployed: Option<&str>,
     fence: impl FnOnce(u64) -> Result<()>,
 ) -> Result<String> {
@@ -316,7 +329,7 @@ pub async fn reconcile_deployment_fenced(
     validate_identifier("product", product)?;
     let lease = crate::apply::claim_environment(ctx, env, &format!("reconcile:{product}")).await?;
     let reconciled = match fence(lease.generation.saturating_sub(1)) {
-        Ok(()) => reconcile_held(ctx, &lease, product, deployed).await,
+        Ok(()) => reconcile_held(ctx, &lease, product, instance, deployed).await,
         Err(error) => Err(error),
     };
     let released = crate::apply::release_environment(ctx, &lease).await;
@@ -333,26 +346,47 @@ async fn reconcile_held(
     ctx: &mut Ctx,
     lease: &crate::apply::EnvironmentLease,
     product: &str,
+    instance: Option<&str>,
     deployed: Option<&str>,
 ) -> Result<String> {
     let env = lease.environment.as_str();
     let mut object = environment(ctx, env).await?;
+    let known = known_instances(ctx, &object).await?;
+    let (instance, product) = match resolve_instance(env, &known, product, instance)? {
+        Some(resolved) => resolved,
+        None => match instance.map(str::trim) {
+            Some(instance) if !instance.is_empty() && instance != product => {
+                bail!("{env} has no instance {instance} of {product}")
+            }
+            // A product with neither a subscription nor a recorded release
+            // is still settled under its own name, but a clear needs
+            // something recorded: a mistyped name must not report success.
+            _ if deployed.is_none()
+                && !["deployed", "deployment_health"]
+                    .iter()
+                    .any(|key| object.properties.contains_key(&format!("{key}.{product}"))) =>
+            {
+                bail!("{env} has no deployment of {product} to clear")
+            }
+            _ => (product, product),
+        },
+    };
     let was_unknown = object
         .properties
-        .get(&format!("deployment_health.{product}"))
+        .get(&format!("deployment_health.{instance}"))
         .is_some_and(|health| health == "unknown");
     let unknown_origin = (
         object
             .properties
-            .get(&format!("deployment_unknown_plan.{product}"))
+            .get(&format!("deployment_unknown_plan.{instance}"))
             .cloned(),
         object
             .properties
-            .get(&format!("deployment_unknown_step.{product}"))
+            .get(&format!("deployment_unknown_step.{instance}"))
             .cloned(),
         object
             .properties
-            .get(&format!("deployment_unknown_attempt.{product}"))
+            .get(&format!("deployment_unknown_attempt.{instance}"))
             .cloned(),
     );
     let observed_at = crate::now_millis();
@@ -397,23 +431,23 @@ async fn reconcile_held(
     let unchanged = deployed.is_some()
         && object
             .properties
-            .get(&format!("deployed.{product}"))
+            .get(&format!("deployed.{instance}"))
             .map(String::as_str)
             == deployed;
     let kept_peers = unchanged
-        .then(|| crate::dependency_document::applied_peers(&object, product))
+        .then(|| crate::dependency_document::applied_peers(&object, instance))
         .filter(|peers| !peers.is_empty());
     update_reconciled_deployment_object(
         ctx,
         &mut object,
         product,
-        product,
+        instance,
         deployed,
         None,
         observed_at,
     )
     .await?;
-    crate::dependency_document::stamp(ctx, &mut object, product, kept_peers.as_ref()).await?;
+    crate::dependency_document::stamp(ctx, &mut object, instance, kept_peers.as_ref()).await?;
     ctx.guarded_put_with_provider_events(
         object,
         crate::apply::ENVIRONMENT_LEASE_NAMESPACE,
@@ -424,8 +458,11 @@ async fn reconcile_held(
     )
     .await?;
     let message = match deployed {
+        Some(version) if instance != product => {
+            format!("recorded {product}@{version} as deployed for instance {instance} in {env}")
+        }
         Some(version) => format!("recorded {product}@{version} as deployed in {env}"),
-        None => format!("cleared unknown deployment state for {product} in {env}"),
+        None => format!("cleared unknown deployment state for {instance} in {env}"),
     };
     Ok(message)
 }
@@ -2056,6 +2093,62 @@ pub(crate) struct Subscription {
     pub instance: String,
     pub product: String,
     pub channel: Object,
+}
+
+/// The instance a command names, with its product, out of `known` (instance
+/// to product). An explicit `instance` must run product `name`. Without one,
+/// `name` is a product or an instance; it is refused when it matches several.
+/// `None` when nothing matches.
+pub(crate) fn resolve_instance<'a>(
+    env: &str,
+    known: &'a BTreeMap<String, String>,
+    name: &str,
+    instance: Option<&str>,
+) -> Result<Option<(&'a str, &'a str)>> {
+    let pair =
+        |(instance, product): (&'a String, &'a String)| (instance.as_str(), product.as_str());
+    if let Some(instance) = instance.map(str::trim).filter(|name| !name.is_empty()) {
+        let found = known.get_key_value(instance).map(pair);
+        if let Some((_, product)) = found
+            && product != name
+        {
+            bail!("{instance} in {env} is an instance of {product}, not {name}");
+        }
+        return Ok(found);
+    }
+    let matches: Vec<_> = known
+        .iter()
+        .map(pair)
+        .filter(|(instance, product)| *instance == name || *product == name)
+        .collect();
+    if matches.len() > 1 {
+        let names: Vec<_> = matches.iter().map(|(instance, _)| *instance).collect();
+        bail!(
+            "{name} matches more than one instance in {env}: {}; choose one with --instance",
+            names.join(", ")
+        );
+    }
+    Ok(matches.first().copied())
+}
+
+/// Every instance of the environment with its product: those subscribed, and
+/// those only a deployed or failed release still records.
+async fn known_instances(ctx: &mut Ctx, env_obj: &Object) -> Result<BTreeMap<String, String>> {
+    let mut known: BTreeMap<String, String> = env_obj
+        .properties
+        .iter()
+        .filter_map(|(key, release)| {
+            let instance = key
+                .strip_prefix("deployed_release.")
+                .or_else(|| key.strip_prefix("failed_target."))?;
+            let (product, _) = crate::plan::split_release_id(release)?;
+            Some((instance.to_string(), product.to_string()))
+        })
+        .collect();
+    for subscription in list_subscriptions(ctx, env_obj).await? {
+        known.insert(subscription.instance, subscription.product);
+    }
+    Ok(known)
 }
 
 fn product_of_channel(channel: &Object) -> String {
@@ -5638,7 +5731,7 @@ mod tests {
             refused.to_string().contains("active delivery work"),
             "{refused:#}"
         );
-        reconcile_held(&mut ctx, &stale, "app", None)
+        reconcile_held(&mut ctx, &stale, "app", None, None)
             .await
             .unwrap_err();
         assert_eq!(
@@ -5646,7 +5739,7 @@ mod tests {
             before
         );
 
-        reconcile_held(&mut ctx, &current, "app", None)
+        reconcile_held(&mut ctx, &current, "app", None, None)
             .await
             .unwrap();
         let after = environment(&mut ctx, "prod").await.unwrap();

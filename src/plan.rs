@@ -38,11 +38,12 @@ pub use crate::environment::{
     inspect_environment_with_outcomes, list_artifact_mirrors, list_environment_constraints,
     list_environment_facts, list_environment_overlays, list_environment_presets,
     list_environment_values, list_environments, overlay_digest, plan_approval_policy,
-    product_overlays, rebase_environment_overlay, reconcile_deployment, render_config_presets,
-    require_environment_fact, set_artifact_mirror, set_cluster_config_path, set_docker_secret_dir,
-    set_environment_constraint, set_environment_fact, set_environment_overlay,
-    set_environment_preset, set_environment_value, set_plan_approval_policy, status, status_state,
-    subscribe, subscribe_instance, subscription_state,
+    product_overlays, rebase_environment_overlay, reconcile_deployment, reconcile_instance,
+    render_config_presets, require_environment_fact, set_artifact_mirror, set_cluster_config_path,
+    set_docker_secret_dir, set_environment_constraint, set_environment_fact,
+    set_environment_overlay, set_environment_preset, set_environment_value,
+    set_plan_approval_policy, status, status_state, subscribe, subscribe_instance,
+    subscription_state,
 };
 pub(crate) use crate::environment::{
     inspect_environment_for_policy, update_runtime_deployments_object,
@@ -1023,9 +1024,15 @@ pub async fn start_step(ctx: &mut Ctx, env: &str, product: &str) -> Result<Step>
 }
 
 /// Plan recording a matching live workload as deployed without mutating it.
-pub async fn adopt_step(ctx: &mut Ctx, env: &str, release: &str) -> Result<Step> {
+/// `instance` names one instance of a product subscribed more than once.
+pub async fn adopt_step(
+    ctx: &mut Ctx,
+    env: &str,
+    release: &str,
+    instance: Option<&str>,
+) -> Result<Step> {
     let executors = crate::software_executor::SoftwareExecutors::try_from_process()?;
-    convergence::adopt_step(ctx, env, release, &executors).await
+    convergence::adopt_step(ctx, env, release, instance, &executors).await
 }
 
 /// [`adopt_step`] with `executors` in place of this process's.
@@ -1033,9 +1040,10 @@ pub async fn adopt_step_with(
     ctx: &mut Ctx,
     env: &str,
     release: &str,
+    instance: Option<&str>,
     executors: &crate::software_executor::SoftwareExecutors,
 ) -> Result<Step> {
-    convergence::adopt_step(ctx, env, release, executors).await
+    convergence::adopt_step(ctx, env, release, instance, executors).await
 }
 
 pub async fn create_for_reconcile(ctx: &mut Ctx, env: &str) -> Result<Plan> {

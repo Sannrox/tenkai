@@ -239,6 +239,7 @@ pub(crate) async fn run(
                 EnvCommand::Reconcile {
                     env,
                     product,
+                    instance,
                     deployed,
                     generation,
                 },
@@ -246,7 +247,13 @@ pub(crate) async fn run(
             let generation = generation
                 .ok_or_else(|| anyhow::anyhow!("--generation is required with --target remote"))?;
             let result = client
-                .reconcile_deployment(&env, &product, generation, deployed.as_deref())
+                .reconcile_deployment(
+                    &env,
+                    &product,
+                    generation,
+                    instance.as_deref(),
+                    deployed.as_deref(),
+                )
                 .await?;
             println!("{}", result.message);
             Ok(())

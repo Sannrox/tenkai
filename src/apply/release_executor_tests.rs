@@ -1208,9 +1208,10 @@ async fn identical_adopt_records_deployed_without_applying_and_retries_once() {
     let executors = SoftwareExecutors::with_default(executor.clone());
     fixture.release("api", "1.0.0", "install = \"true\"").await;
 
-    let step = crate::plan::adopt_step_with(&mut fixture.ctx, "local", "api@1.0.0", &executors)
-        .await
-        .unwrap();
+    let step =
+        crate::plan::adopt_step_with(&mut fixture.ctx, "local", "api@1.0.0", None, &executors)
+            .await
+            .unwrap();
     assert_eq!(step.action, crate::plan::Action::Adopt);
     let plan = crate::plan::create_from_steps(&mut fixture.ctx, "local", vec![step.clone()])
         .await

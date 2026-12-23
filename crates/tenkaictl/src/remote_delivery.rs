@@ -248,6 +248,7 @@ pub(crate) async fn run(
         Command::Adopt {
             env,
             release,
+            instance,
             bypass,
             emergency_reason,
             generation,
@@ -260,7 +261,7 @@ pub(crate) async fn run(
                 "adopt",
             )?;
             let result = client
-                .adopt_environment(&env, &release, generation)
+                .adopt_environment(&env, &release, generation, instance.as_deref())
                 .await
                 .map_err(|error| {
                     with_remote_resources(

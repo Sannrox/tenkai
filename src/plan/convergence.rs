@@ -3642,20 +3642,23 @@ pub(super) async fn adopt_step(
     ctx: &mut Ctx,
     env: &str,
     release: &str,
+    instance: Option<&str>,
     executors: &crate::software_executor::SoftwareExecutors,
 ) -> Result<Step> {
     let (product, version) = parse_adopt_release(release)?;
     validate_identifier("product", product)?;
     let env_obj = crate::environment::environment(ctx, env).await?;
-    let subscriptions = crate::environment::list_subscriptions(ctx, &env_obj).await?;
-    let subscribed = subscriptions
-        .iter()
-        .find(|sub| sub.product == product || sub.instance == product);
-    let Some(sub) = subscribed else {
-        bail!("{product} is not subscribed in {env}");
+    let subscribed = crate::environment::list_subscriptions(ctx, &env_obj)
+        .await?
+        .into_iter()
+        .map(|sub| (sub.instance, sub.product))
+        .collect();
+    let Some((instance, product)) =
+        crate::environment::resolve_instance(env, &subscribed, product, instance)?
+    else {
+        bail!("{} is not subscribed in {env}", instance.unwrap_or(product));
     };
-    let instance = sub.instance.as_str();
-    let product = sub.product.clone();
+    let product = product.to_string();
     if let Some(current) = env_obj.properties.get(&format!("deployed.{instance}"))
         && !current.is_empty()
     {
@@ -7235,7 +7238,7 @@ executor = "kubernetes-inprocess"
         );
         let executors = SoftwareExecutors::default()
             .with_adapter(SoftwareExecutorKind::KubernetesInProcess, executor);
-        let error = crate::plan::adopt_step_with(&mut ctx, "local", "api@1.0.0", &executors)
+        let error = crate::plan::adopt_step_with(&mut ctx, "local", "api@1.0.0", None, &executors)
             .await
             .unwrap_err()
             .to_string();
