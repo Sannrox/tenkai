@@ -142,8 +142,28 @@ fn remote_adopt_and_reconcile_address_a_named_instance() {
     ));
     assert_eq!(deployed(&cli), recorded(&["web-a"]));
 
-    drop(remote);
+    // A line about a named instance names it (#1644).
     let plan = common::plan_id_from(&planned);
-    cli.ok(&[&["apply", &plan], &BYPASS[..]].concat());
+    let shown = cli.ok(&["plan", "show", &plan]);
+    assert!(shown.contains(" web/web-b "), "{shown}");
+    assert_eq!(remote.ok(&["plan", "show", &plan]), shown);
+    cli.ok(&["product", "owner", "set", "api", "oncall"]);
+    let status = cli.ok(&["status", "--env", "local"]);
+    for label in ["web/web-a ", "web/web-b ", "api "] {
+        assert!(
+            status.lines().any(|line| line.starts_with(label)),
+            "{status}"
+        );
+    }
+    assert_eq!(remote.ok(&["status", "--env", "local"]), status);
+
+    drop(remote);
+    let applied = cli.ok(&[&["apply", &plan], &BYPASS[..]].concat());
+    assert!(
+        applied
+            .lines()
+            .any(|line| line.starts_with("  ok        web/web-b ")),
+        "{applied}"
+    );
     assert_eq!(deployed(&cli), recorded(&["web-a", "web-b"]));
 }

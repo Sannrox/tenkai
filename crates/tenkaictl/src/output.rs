@@ -139,10 +139,75 @@ pub(crate) fn print_steps(steps: &[plan::Step]) {
     steps.iter().map(StepLine::from).for_each(print_step);
 }
 
+/// How output names the instance a row is about: the product alone for its
+/// unnamed instance, `product/instance` for a named one.
+pub(crate) fn instance_label(product: &str, instance: &str) -> String {
+    if instance.is_empty() || instance == product {
+        product.to_owned()
+    } else {
+        format!("{product}/{instance}")
+    }
+}
+
+/// The rows of `status`, the same for embedded and remote targets.
+pub(crate) fn print_status_rows(env: &str, rows: &[tenkai::environment::StatusRow]) {
+    if rows.is_empty() {
+        println!("{env} has no channel subscriptions");
+        return;
+    }
+    println!(
+        "{:<24} {:<10} {:<12} {:<12} state",
+        "product", "channel", "deployed", "head"
+    );
+    for r in rows {
+        let deployed = r.deployed.clone().unwrap_or_else(|| "-".into());
+        let state = plan::status_state(r);
+        println!(
+            "{:<24} {:<10} {:<12} {:<12} {state}",
+            instance_label(&r.product, &r.instance),
+            r.channel,
+            deployed,
+            r.head
+        );
+        if let Some(owner) = &r.owner {
+            println!("  owner {owner}");
+        }
+        if let Some(hold) = &r.dependency_hold {
+            let waiting = hold
+                .contracts
+                .iter()
+                .map(|c| format!("{} >= {}", c.contract, c.minimum))
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!("  waiting on {waiting}");
+        }
+        if let Some(hold) = &r.delivery_hold {
+            println!(
+                "  channel hold at {} by {}: {}",
+                hold.held_at, hold.actor, hold.reason
+            );
+        }
+        if let Some(drift) = &r.spec_drift {
+            print_spec_drift(drift);
+        }
+        for line in health_check_lines(&r.health_checks) {
+            println!("{line}");
+        }
+        if let Some(line) = r.certificate.as_ref().and_then(certificate_line) {
+            println!("{line}");
+        }
+        if matches!(r.health.as_deref(), Some("unknown") | Some("unhealthy"))
+            && let Some(error) = r.error.as_deref()
+        {
+            println!("  recovery required: {error}");
+        }
+    }
+}
+
 /// What a plan step prints, from the stored step or the server's summary.
 struct StepLine<'a> {
     action: String,
-    product: &'a str,
+    label: String,
     from: Option<&'a str>,
     to: &'a str,
     target_changes: &'a [tenkai::spec_drift::TargetChange],
@@ -152,7 +217,7 @@ impl<'a> From<&'a plan::Step> for StepLine<'a> {
     fn from(step: &'a plan::Step) -> Self {
         Self {
             action: step.action.to_string(),
-            product: &step.product,
+            label: instance_label(&step.product, &step.instance),
             from: step.from.as_deref(),
             to: &step.to,
             target_changes: &step.target_changes,
@@ -164,7 +229,7 @@ impl<'a> From<&'a EnvironmentPlanStepSummary> for StepLine<'a> {
     fn from(step: &'a EnvironmentPlanStepSummary) -> Self {
         Self {
             action: step.action.clone(),
-            product: &step.product,
+            label: instance_label(&step.product, &step.instance),
             from: step.from.as_deref(),
             to: &step.to,
             target_changes: &step.target_changes,
@@ -176,7 +241,7 @@ fn print_step(step: StepLine<'_>) {
     println!(
         "  {:<9} {:<24} {} -> {}",
         step.action,
-        step.product,
+        step.label,
         step.from.unwrap_or("none"),
         step.to
     );

@@ -496,14 +496,15 @@ pub(crate) async fn run_migrate(
 /// Print each step of a remote apply as an embedded apply does (#1076).
 fn print_apply_steps(steps: &[tenkai::management_lifecycle::ApplyStepResult]) {
     for step in steps {
+        let label = crate::output::instance_label(&step.product, &step.instance);
         let Some(status) = step.outcome_status() else {
-            println!("  {:<9} {:<24} {}", step.status, step.product, step.detail);
+            println!("  {:<9} {label:<24} {}", step.status, step.detail);
             continue;
         };
         let cut = if step.detail_truncated { " [cut]" } else { "" };
         println!(
             "{}{cut}",
-            crate::embedded_apply::step_line(status, &step.product, &step.to_version, &step.detail)
+            crate::embedded_apply::step_line(status, &label, &step.to_version, &step.detail)
         );
     }
 }
