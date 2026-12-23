@@ -194,14 +194,29 @@ pub enum CompatibilityFailure {
     },
     MissingContract {
         contract: String,
+        /// Deployed instance whose requirement this is. Omitted when it is the
+        /// evaluated release's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = crate::schema_contract::omitted_when_none)]
+        dependent: Option<String>,
     },
     AmbiguousContract {
         contract: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         candidates: Vec<String>,
+        /// Deployed instance whose requirement this is. Omitted when it is the
+        /// evaluated release's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = crate::schema_contract::omitted_when_none)]
+        dependent: Option<String>,
     },
     IncompatibleContract {
         contract: String,
+        /// Deployed instance whose requirement this is. Omitted when it is the
+        /// evaluated release's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = crate::schema_contract::omitted_when_none)]
+        dependent: Option<String>,
     },
     UnsupportedSchema,
     MigrationState,
@@ -227,6 +242,12 @@ impl std::fmt::Display for CompatibilityFailure {
             }
             let items: Vec<_> = items.iter().map(T::to_string).collect();
             format!(" ({})", items.join(", "))
+        }
+        fn needed_by(dependent: &Option<String>) -> String {
+            dependent
+                .as_ref()
+                .map(|name| format!(", needed by deployed {name}"))
+                .unwrap_or_default()
         }
         match self {
             Self::MissingEvidence => {
@@ -274,20 +295,31 @@ impl std::fmt::Display for CompatibilityFailure {
                     "environment fact {fact} does not have the required value"
                 )
             }
-            Self::MissingContract { contract } => {
-                write!(f, "required contract {contract} has no provider")
-            }
+            Self::MissingContract {
+                contract,
+                dependent,
+            } => write!(
+                f,
+                "required contract {contract} has no provider{}",
+                needed_by(dependent)
+            ),
             Self::AmbiguousContract {
                 contract,
                 candidates,
+                dependent,
             } => write!(
                 f,
-                "contract {contract} has more than one provider{}",
-                named(candidates)
+                "contract {contract} has more than one provider{}{}",
+                named(candidates),
+                needed_by(dependent)
             ),
-            Self::IncompatibleContract { contract } => write!(
+            Self::IncompatibleContract {
+                contract,
+                dependent,
+            } => write!(
                 f,
-                "no provided version of contract {contract} meets the requirement"
+                "no provided version of contract {contract} meets the requirement{}",
+                needed_by(dependent)
             ),
             Self::UnsupportedSchema => {
                 f.write_str("the schema version is not observed or outside the supported range")
@@ -1021,10 +1053,12 @@ fn check_contracts(
             0 if offers.is_empty() && requirement.optional() => None,
             0 if any_incompatible => Some(CompatibilityFailure::IncompatibleContract {
                 contract: contract.clone(),
+                dependent: None,
             }),
             0 if requirement.optional() => None,
             0 => Some(CompatibilityFailure::MissingContract {
                 contract: contract.clone(),
+                dependent: None,
             }),
             1 => {
                 if let Some(provided) = satisfying.values().next()
@@ -1039,6 +1073,7 @@ fn check_contracts(
                 Some(CompatibilityFailure::AmbiguousContract {
                     contract: contract.clone(),
                     candidates,
+                    dependent: None,
                 })
             }
         };
@@ -1085,13 +1120,19 @@ fn check_installed_requires(
             &mut component_failures,
             &mut BTreeMap::new(),
         )?;
-        for failure in component_failures {
+        for mut failure in component_failures {
             // Unbound several providers hold the dependent; they do not
             // refuse the candidate that made the set several.
             if let CompatibilityFailure::AmbiguousContract { contract, .. } = &failure
                 && bindings.get(installed_name, contract).is_none()
             {
                 continue;
+            }
+            if let CompatibilityFailure::MissingContract { dependent, .. }
+            | CompatibilityFailure::IncompatibleContract { dependent, .. }
+            | CompatibilityFailure::AmbiguousContract { dependent, .. } = &mut failure
+            {
+                *dependent = Some(installed_name.to_string());
             }
             failures.push(failure);
         }
@@ -1165,8 +1206,8 @@ pub(crate) fn holdable_unmet_requirements(
     }
     for failure in &outcome.failures {
         match failure {
-            CompatibilityFailure::MissingContract { contract }
-            | CompatibilityFailure::IncompatibleContract { contract }
+            CompatibilityFailure::MissingContract { contract, .. }
+            | CompatibilityFailure::IncompatibleContract { contract, .. }
             | CompatibilityFailure::AmbiguousContract { contract, .. } => {
                 if !required.contains(contract.as_str()) {
                     return None;
@@ -1951,7 +1992,8 @@ mod tests {
         assert_eq!(
             failures(&profile, &evidence),
             vec![CompatibilityFailure::IncompatibleContract {
-                contract: "api".into()
+                contract: "api".into(),
+                dependent: None
             }]
         );
 
@@ -1965,7 +2007,8 @@ mod tests {
         assert_eq!(
             failures(&profile, &evidence),
             vec![CompatibilityFailure::IncompatibleContract {
-                contract: "api".into()
+                contract: "api".into(),
+                dependent: None
             }]
         );
     }
@@ -1992,7 +2035,8 @@ mod tests {
         assert_eq!(
             failures(&profile, &evidence),
             vec![CompatibilityFailure::IncompatibleContract {
-                contract: "connector".into()
+                contract: "connector".into(),
+                dependent: None
             }]
         );
     }
@@ -2050,17 +2094,20 @@ mod tests {
         assert_eq!(
             report.failures,
             vec![CompatibilityFailure::MissingContract {
-                contract: "queue".into()
+                contract: "queue".into(),
+                dependent: None
             }]
         );
         assert_eq!(
             failures(&profile, &evidence),
             vec![
                 CompatibilityFailure::MissingContract {
-                    contract: "connector".into()
+                    contract: "connector".into(),
+                    dependent: None
                 },
                 CompatibilityFailure::MissingContract {
-                    contract: "queue".into()
+                    contract: "queue".into(),
+                    dependent: None
                 }
             ]
         );
@@ -2131,6 +2178,7 @@ mod tests {
                 "contract",
                 CompatibilityFailure::IncompatibleContract {
                     contract: "database".into(),
+                    dependent: None,
                 },
             ),
             ("schema", CompatibilityFailure::UnsupportedSchema),
@@ -2188,7 +2236,8 @@ mod tests {
         assert_eq!(
             failures(&profile, &evidence),
             vec![CompatibilityFailure::IncompatibleContract {
-                contract: "database".into()
+                contract: "database".into(),
+                dependent: None
             }]
         );
         evidence
@@ -2202,7 +2251,8 @@ mod tests {
         assert_eq!(
             failures(&profile, &evidence),
             vec![CompatibilityFailure::IncompatibleContract {
-                contract: "database".into()
+                contract: "database".into(),
+                dependent: None
             }]
         );
     }
@@ -2252,6 +2302,7 @@ mod tests {
             release_digest: digest.clone(),
             failures: vec![CompatibilityFailure::MissingContract {
                 contract: "database".into(),
+                dependent: None,
             }],
             satisfied_by: BTreeMap::new(),
         };
@@ -2266,6 +2317,7 @@ mod tests {
             failures: vec![
                 CompatibilityFailure::MissingContract {
                     contract: "database".into(),
+                    dependent: None,
                 },
                 CompatibilityFailure::StaleEvidence,
             ],
@@ -2280,6 +2332,7 @@ mod tests {
             release_digest: digest,
             failures: vec![CompatibilityFailure::MissingContract {
                 contract: "queue".into(),
+                dependent: None,
             }],
             satisfied_by: BTreeMap::new(),
         };
@@ -2293,6 +2346,7 @@ mod tests {
             release_digest: evidence.release_digest.clone(),
             failures: vec![CompatibilityFailure::IncompatibleContract {
                 contract: "database".into(),
+                dependent: None,
             }],
             satisfied_by: BTreeMap::from([("database".into(), "compat-db@1.0.0".into())]),
         };
@@ -2317,6 +2371,7 @@ mod tests {
             release_digest: evidence.release_digest.clone(),
             failures: vec![CompatibilityFailure::IncompatibleContract {
                 contract: "database".into(),
+                dependent: None,
             }],
             satisfied_by: BTreeMap::new(),
         };
@@ -2471,6 +2526,7 @@ mod tests {
             vec![CompatibilityFailure::AmbiguousContract {
                 contract: "database".into(),
                 candidates: vec!["db-a".into(), "db-b".into()],
+                dependent: None
             }]
         );
         assert!(
@@ -2520,7 +2576,8 @@ mod tests {
         assert_eq!(
             refused.failures,
             vec![CompatibilityFailure::MissingContract {
-                contract: "database".into()
+                contract: "database".into(),
+                dependent: None
             }]
         );
     }
@@ -2601,6 +2658,7 @@ mod tests {
             vec![CompatibilityFailure::AmbiguousContract {
                 contract: "database".into(),
                 candidates: vec!["db-a".into(), "db-b".into()],
+                dependent: None
             }]
         );
     }
@@ -2630,6 +2688,7 @@ mod tests {
             vec![CompatibilityFailure::AmbiguousContract {
                 contract: "database".into(),
                 candidates: vec!["compat-db".into(), OBSERVED_INSTANCE.into()],
+                dependent: None
             }]
         );
         assert!(report.satisfied_by.is_empty());
@@ -2649,6 +2708,7 @@ mod tests {
             vec![CompatibilityFailure::AmbiguousContract {
                 contract: "database".into(),
                 candidates: vec!["compat-db".into(), "compat-db-b".into()],
+                dependent: None
             }]
         );
     }
@@ -2700,7 +2760,8 @@ mod tests {
         .unwrap();
         assert!(
             failures.contains(&CompatibilityFailure::IncompatibleContract {
-                contract: "database".into()
+                contract: "database".into(),
+                dependent: Some("app".into())
             }),
             "{failures:?}"
         );
@@ -2781,8 +2842,13 @@ mod tests {
         assert_eq!(
             failures,
             vec![CompatibilityFailure::MissingContract {
-                contract: "database".into()
+                contract: "database".into(),
+                dependent: Some("app".into())
             }]
+        );
+        assert_eq!(
+            failures[0].to_string(),
+            "required contract database has no provider, needed by deployed app"
         );
     }
 
@@ -2794,7 +2860,8 @@ mod tests {
         assert_eq!(
             report.failures,
             vec![CompatibilityFailure::MissingContract {
-                contract: "database".into()
+                contract: "database".into(),
+                dependent: None
             }]
         );
     }
@@ -2809,7 +2876,8 @@ mod tests {
         assert_eq!(
             report.failures,
             vec![CompatibilityFailure::IncompatibleContract {
-                contract: "database".into()
+                contract: "database".into(),
+                dependent: None
             }]
         );
     }
@@ -3094,6 +3162,7 @@ mod tests {
                         .insert("database".into(), "2.0.0".into());
                     Some(CompatibilityFailure::IncompatibleContract {
                         contract: "database".into(),
+                        dependent: None,
                     })
                 }
                 "schema" => {
@@ -3419,6 +3488,7 @@ mod tests {
                 .contains(&CompatibilityFailure::AmbiguousContract {
                     contract: "database".into(),
                     candidates: vec!["compat-db".into(), OBSERVED_INSTANCE.into()],
+                    dependent: None
                 }),
             "{ambiguous:?}"
         );
