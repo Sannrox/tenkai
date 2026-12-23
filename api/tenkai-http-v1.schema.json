@@ -1928,6 +1928,13 @@
             "component": {
               "type": "string"
             },
+            "fields": {
+              "description": "Which declarations differ. Empty in reports from older servers.",
+              "items": {
+                "$ref": "#/$defs/ComponentField"
+              },
+              "type": "array"
+            },
             "reason": {
               "const": "component_changed",
               "type": "string"
@@ -2051,6 +2058,58 @@
         }
       ]
     },
+    "CompatibilityProfile": {
+      "additionalProperties": false,
+      "description": "Contract requirements use same-major semantic versions at or above the minimum.\nProfile version 2 also requires the minor to match below 1.0 (ADR 0043 §1).",
+      "properties": {
+        "capabilities": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "components": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ComponentRequirement"
+          },
+          "type": "object"
+        },
+        "facts": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "max_evidence_age_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchemaRequirement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "components",
+        "max_evidence_age_ms"
+      ],
+      "type": "object"
+    },
     "CompatibilityReport": {
       "description": "Public reports contain requirement identifiers, never observed facts or payloads.",
       "properties": {
@@ -2087,6 +2146,15 @@
       "enum": [
         "compatible",
         "incompatible"
+      ],
+      "type": "string"
+    },
+    "ComponentField": {
+      "description": "The part of a component observation that must repeat the signed profile.",
+      "enum": [
+        "pin",
+        "provides",
+        "requires"
       ],
       "type": "string"
     },
@@ -2153,6 +2221,32 @@
           "type": "object"
         }
       ]
+    },
+    "ComponentRequirement": {
+      "additionalProperties": false,
+      "properties": {
+        "pin": {
+          "$ref": "#/$defs/ComponentPin"
+        },
+        "provides": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "requires": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ContractRequirement"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "pin"
+      ],
+      "type": "object"
     },
     "ConfigPresetView": {
       "description": "Where one product's config comes from in a plan (#1095): the selected\npreset, the keys it supplies, the keys an override sets, and each override\nthat hides a preset value the candidate release changed.",
@@ -2314,6 +2408,29 @@
         "kind"
       ],
       "type": "object"
+    },
+    "ContractRequirement": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "minimum": {
+              "type": "string"
+            },
+            "optional": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "minimum"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A contract requirement: a string minimum, or a table with `optional` on profile v2."
     },
     "CreateGrantRuleRequest": {
       "additionalProperties": false,
@@ -9298,6 +9415,10 @@
         "change_set_pin": {
           "$ref": "#/$defs/ChangeSetPinProjection"
         },
+        "compatibility": {
+          "$ref": "#/$defs/CompatibilityProfile",
+          "description": "The signed compatibility declaration, when the release has one."
+        },
         "governance_provenance": {
           "items": {
             "$ref": "#/$defs/ProvenanceProjection"
@@ -9764,6 +9885,30 @@
         "stderr_sha256",
         "summary",
         "scanned_at_ms"
+      ],
+      "type": "object"
+    },
+    "SchemaRequirement": {
+      "additionalProperties": false,
+      "properties": {
+        "maximum": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "migration": {
+          "$ref": "#/$defs/MigrationState"
+        },
+        "minimum": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "minimum",
+        "maximum",
+        "migration"
       ],
       "type": "object"
     },

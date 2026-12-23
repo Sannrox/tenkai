@@ -168,11 +168,7 @@ pub(crate) async fn run(
         Command::Release {
             command: ReleaseCommand::Inspect { spec },
         } => {
-            let (product, version) = split_release_spec(&spec)?;
-            let evidence = client
-                .inspect_release(product, version)
-                .await
-                .map_err(|error| name_old_server(error, "release inspect"))?;
+            let evidence = inspect_release(client, &spec, "release inspect").await?;
             println!("{}", serde_json::to_string_pretty(&evidence)?);
             Ok(())
         }
@@ -406,6 +402,19 @@ pub(crate) async fn run(
         }
         other => crate::remote_delivery::run(client, other, output).await,
     }
+}
+
+/// The verification evidence of `spec`, read on behalf of `command`.
+pub(crate) async fn inspect_release(
+    client: &tenkai_http::RemoteClient,
+    spec: &str,
+    command: &str,
+) -> Result<tenkai::catalog::ReleaseVerificationView> {
+    let (product, version) = split_release_spec(spec)?;
+    client
+        .inspect_release(product, version)
+        .await
+        .map_err(|error| name_old_server(error, command))
 }
 
 /// Say that the server predates `command` when it has no route for it.

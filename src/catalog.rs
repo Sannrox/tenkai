@@ -474,6 +474,10 @@ pub struct ReleaseVerificationView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub change_set_pin: Option<ChangeSetPinProjection>,
+    /// The signed compatibility declaration, when the release has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
+    pub compatibility: Option<crate::software_compatibility::CompatibilityProfile>,
     /// Range that currently recalls this release, when any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = crate::schema_contract::omitted_when_none)]

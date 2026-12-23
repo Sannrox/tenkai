@@ -68,6 +68,21 @@ impl ComponentRequirement {
             .map(|(name, requirement)| (name.clone(), requirement.minimum().to_string()))
             .collect()
     }
+
+    /// The declarations `observed` does not repeat.
+    fn changed_fields(&self, observed: &ComponentObservation) -> Vec<ComponentField> {
+        [
+            (ComponentField::Pin, observed.pin.names_same(&self.pin)),
+            (ComponentField::Provides, observed.provides == self.provides),
+            (
+                ComponentField::Requires,
+                observed.requires == self.required_minimums(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, same)| (!same).then_some(field))
+        .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -97,6 +112,17 @@ pub enum MigrationState {
     Pending,
 }
 
+/// What only the environment owner can observe. [`CompatibilityProfile::observe`]
+/// takes everything else from the release.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvironmentObservation {
+    /// Contracts offered by providers Tenkai does not install.
+    pub contracts: BTreeMap<String, String>,
+    pub capabilities: Vec<String>,
+    pub schema_version: Option<u64>,
+    pub migration: Option<MigrationState>,
+}
+
 /// Observations describe the candidate's constituents and installed dependencies.
 /// The environment owner supplies this evidence; it grants no execution authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -122,6 +148,17 @@ pub struct ComponentObservation {
     pub provides: BTreeMap<String, String>,
 }
 
+/// The part of a component observation that must repeat the signed profile.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentField {
+    Pin,
+    Provides,
+    Requires,
+}
+
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -142,6 +179,9 @@ pub enum CompatibilityFailure {
     },
     ComponentChanged {
         component: String,
+        /// Which declarations differ. Empty in reports from older servers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<ComponentField>,
     },
     MissingCapability {
         capability: String,
@@ -282,6 +322,52 @@ struct ContractOffer<'a> {
 }
 
 impl CompatibilityProfile {
+    /// The observation that repeats this profile's components for
+    /// `release_digest` and adds what the environment owner observed. A
+    /// profile with a schema range needs the observed schema state: Tenkai
+    /// never assumes it.
+    pub fn observe(
+        &self,
+        release_digest: &str,
+        environment: &str,
+        observed_at_ms: i64,
+        observed: EnvironmentObservation,
+    ) -> Result<CompatibilityEvidence> {
+        if let Some(schema) = &self.schema
+            && (observed.schema_version.is_none() || observed.migration.is_none())
+        {
+            bail!(
+                "the release accepts schema versions {} to {}; state the observed schema version and migration state",
+                schema.minimum,
+                schema.maximum
+            );
+        }
+        let components = self
+            .components
+            .iter()
+            .map(|(name, component)| {
+                let observation = ComponentObservation {
+                    pin: component.pin.clone(),
+                    requires: component.required_minimums(),
+                    provides: component.provides.clone(),
+                };
+                (name.clone(), observation)
+            })
+            .collect();
+        Ok(CompatibilityEvidence {
+            version: 1,
+            release_digest: release_digest.into(),
+            environment: environment.into(),
+            observed_at_ms,
+            components,
+            contracts: observed.contracts,
+            capabilities: observed.capabilities,
+            schema_version: observed.schema_version,
+            // Compared only when the profile declares a schema range.
+            migration: observed.migration.unwrap_or(MigrationState::Stable),
+        })
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !matches!(self.version, 1 | 2)
             || self.components.is_empty()
@@ -555,14 +641,13 @@ fn evaluate_owned(
                     component: name.clone(),
                 }),
             Some(observed) => {
-                if !observed.pin.names_same(&required.pin)
-                    || observed.provides != required.provides
-                    || observed.requires != required.required_minimums()
-                {
+                let fields = required.changed_fields(observed);
+                if !fields.is_empty() {
                     report
                         .failures
                         .push(CompatibilityFailure::ComponentChanged {
                             component: name.clone(),
+                            fields,
                         });
                 }
             }
@@ -1934,12 +2019,14 @@ mod tests {
                 "digest",
                 CompatibilityFailure::ComponentChanged {
                     component: "web".into(),
+                    fields: vec![ComponentField::Pin],
                 },
             ),
             (
                 "requirements",
                 CompatibilityFailure::ComponentChanged {
                     component: "web".into(),
+                    fields: vec![ComponentField::Requires],
                 },
             ),
             ("stale", CompatibilityFailure::StaleEvidence),
@@ -2899,6 +2986,7 @@ mod tests {
                         ComponentPin::Digest(format!("sha256:{}", "c".repeat(64)));
                     Some(CompatibilityFailure::ComponentChanged {
                         component: "web".into(),
+                        fields: vec![ComponentField::Pin],
                     })
                 }
                 "stale" => {

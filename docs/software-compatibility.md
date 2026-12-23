@@ -137,8 +137,27 @@ profile declaration.
 
 ## Record observations
 
-The environment owner supplies a JSON observation bound to the exact target
-release's manifest digest and environment. Components include the candidate
+Name the published release and add only what Tenkai cannot know:
+
+```sh
+tenkaictl env compatibility record local --release app@1.0.0 \
+  --contract database=1.3.0 --capability containers \
+  --schema-version 3 --migration stable
+tenkaictl env compatibility check local app@1.0.0
+```
+
+The command takes the manifest digest and the component pins, `requires`
+minimums, and `provides` from the signed manifest, and uses the current time as
+the observation time. Tenkai does not observe the environment: every flag is a
+statement by the environment owner. `--contract` and `--capability` repeat.
+`--schema-version` and `--migration` are required when the profile declares a
+schema range. Run it again to refresh expired evidence. With
+`--target remote` the time comes from the machine running the command, and a
+server refuses an observation dated after its own clock.
+
+A complete JSON observation is still accepted in place of `--release`, for
+retained components or an earlier observation time. It is bound to the exact
+target release's manifest digest and environment. Components include the candidate
 constituents. Do not re-state contracts Tenkai already deployed: those come
 from the provider release's signed `provides`. `contracts` describes other
 observed external providers. Required contracts from installed release profiles
@@ -180,7 +199,6 @@ since that would declare two providers.
 
 ```sh
 tenkaictl env compatibility record local observation.json
-tenkaictl env compatibility check local app@1.0.0
 ```
 
 The same commands work with `--target remote`. The remote routes are:
@@ -245,7 +263,9 @@ Reports contain a version, the target manifest digest, typed failure reasons
 with requirement identifiers, and `satisfied_by` naming the deployed
 `product@version` that satisfied each required contract. They omit observed
 fact values, payloads, and private paths. CLI `check` prints the report and
-exits unsuccessfully when any failure remains. Examples include
+exits unsuccessfully when any failure remains. `component_changed` lists in
+`fields` which of `pin`, `provides`, and `requires` differ from the signed
+manifest. Examples include
 `missing_capability`, `component_changed`, `incompatible_contract`,
 `unsupported_schema`, and `stale_evidence`.
 
