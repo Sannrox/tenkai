@@ -1042,7 +1042,6 @@ async fn restore_previous(
     failure: String,
     adapters: TargetAdapters<'_>,
 ) -> Result<(bool, String, DeploymentCause)> {
-    let channel_note = crate::software_executor::rollback_channel_note(&content.product, version);
     let restore_result = match product_execution::activate(
         ctx,
         lease,
@@ -1066,7 +1065,10 @@ async fn restore_previous(
     Ok(match restore_result {
         Ok(Ok(())) => (
             true,
-            format!("{failure}; restored {version}; {channel_note}"),
+            format!(
+                "{failure}; restored {version}; {}",
+                crate::software_executor::rollback_channel_note(&content.product, version)
+            ),
             DeploymentCause::new(
                 DeploymentCausePhase::Restore,
                 DeploymentCauseKind::Restored,
@@ -1075,9 +1077,7 @@ async fn restore_previous(
         ),
         Ok(Err(restore)) => (
             false,
-            format!(
-                "{failure}; restore or health check of {version} also failed: {restore}; {channel_note}"
-            ),
+            format!("{failure}; restore or health check of {version} also failed: {restore}"),
             DeploymentCause::new(
                 DeploymentCausePhase::Restore,
                 DeploymentCauseKind::RestoreFailed,
@@ -1095,9 +1095,7 @@ async fn restore_previous(
             );
             (
                 false,
-                format!(
-                    "{failure}; restore executor failed for {version}: {wrapped}; {channel_note}"
-                ),
+                format!("{failure}; restore executor failed for {version}: {wrapped}"),
                 DeploymentCause::new(
                     DeploymentCausePhase::Restore,
                     DeploymentCauseKind::RestoreFailed,

@@ -228,14 +228,14 @@ pub(crate) async fn execute_step(
             step.id
         ))));
     };
-    let note = rollback_channel_note(&step.product, previous);
     Ok(receipt(Err(match run.apply(&restore, false).await? {
-        Ok(()) => format!("{failure}; restored {previous}; {note}"),
+        Ok(()) => format!(
+            "{failure}; restored {previous}; {}",
+            rollback_channel_note(&step.product, previous)
+        ),
         Err(detail) => {
             let detail = restore.phase_error(SoftwareDeployPhase::Restore, &detail);
-            format!(
-                "{failure}; restore or health check of {previous} also failed: {detail}; {note}"
-            )
+            format!("{failure}; restore or health check of {previous} also failed: {detail}")
         }
     })))
 }

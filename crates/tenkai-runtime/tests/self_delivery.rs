@@ -240,5 +240,23 @@ async fn a_runtime_upgrades_tenkai_server_and_restores_a_bad_build() {
         "a recalled Tenkai build must not plan: {recalled}"
     );
 
+    // Without its install directory 1.0.0 cannot be restored, and the runtime
+    // must not say that it was.
+    let other_marks = root.join("other-marks");
+    std::fs::create_dir_all(&other_marks).unwrap();
+    publish(&mut ctx, &root, "1.2.0", &other_marks, false).await;
+    tenkai::catalog::promote(&mut ctx, &actor, &format!("{SELF_PRODUCT}@1.2.0"), "stable")
+        .await
+        .unwrap();
+    plan::create(&mut ctx, "hub").await.unwrap();
+    std::fs::remove_dir_all(&marks).unwrap();
+    let output = poll(&root, &url, &trust);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("restore or health check of 1.0.0 also failed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("restored tenkai-server to"), "{stderr}");
+
     let _ = std::fs::remove_dir_all(root);
 }

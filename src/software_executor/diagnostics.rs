@@ -56,7 +56,7 @@ pub fn format_software_phase_error(
     )
 }
 
-/// Auto-rollback note: channel head is not rewritten by restore (#150).
+/// Note for a restore that succeeded: it does not rewrite the channel head (#150).
 pub fn rollback_channel_note(product: &str, restored_version: &str) -> String {
     format!(
         "restored {product} to {restored_version}; channel head is unchanged (status may show behind until re-promote)"

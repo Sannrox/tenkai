@@ -348,7 +348,7 @@ async fn a_failed_upgrade_restores_through_the_previous_release_executor() {
         "{outcomes:?}"
     );
     assert!(
-        outcomes[0].detail.contains("restored 1.0.0"),
+        outcomes[0].detail.contains("restored api to 1.0.0"),
         "{outcomes:?}"
     );
     let cause = outcomes[0].cause.as_ref().expect("original cause");
@@ -368,6 +368,27 @@ async fn a_failed_upgrade_restores_through_the_previous_release_executor() {
     );
     assert!(default.calls().is_empty());
     assert_eq!(fixture.deployed("api").await.as_deref(), Some("1.0.0"));
+}
+
+#[tokio::test]
+async fn a_failed_restore_does_not_say_the_release_was_restored() {
+    let mut fixture = Fixture::new("restore-fails").await;
+    let recorder = Arc::new(Recorder::default());
+    let executors = SoftwareExecutors::with_default(recorder.clone());
+    fixture.release("api", "1.0.0", "install = \"true\"").await;
+    fixture.apply(&executors).await.unwrap();
+    fixture.release("api", "2.0.0", "install = \"true\"").await;
+    recorder.fail_version("2.0.0");
+    recorder.fail_version("1.0.0");
+
+    let outcomes = fixture.apply(&executors).await.unwrap();
+
+    let restore = outcomes[0].restore.as_ref().expect("restore result");
+    assert_eq!(restore.kind, super::DeploymentCauseKind::RestoreFailed);
+    assert!(
+        !format!("{outcomes:?}").contains("restored api to"),
+        "{outcomes:?}"
+    );
 }
 
 /// Record what `web@version` observes in `local`, replacing earlier evidence.
@@ -459,6 +480,10 @@ async fn a_failed_upgrade_restores_over_expired_but_not_contradicting_evidence()
             );
             assert!(
                 outcomes[0].detail.contains("UnsupportedSchema"),
+                "{outcomes:?}"
+            );
+            assert!(
+                !format!("{outcomes:?}").contains("restored web to"),
                 "{outcomes:?}"
             );
             next.unwrap_err();
