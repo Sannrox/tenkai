@@ -46,6 +46,35 @@ fn refuse_second_one_instance(
     Ok(())
 }
 
+/// Two products that declare one component cannot both be deployed, so a plan
+/// that installs both would stop halfway. Instances of one product share
+/// theirs. Admission compares a release with the deployed ones only.
+fn refuse_shared_components(
+    env: &str,
+    pending: &[PendingChange],
+    target_profiles: &BTreeMap<String, crate::software_compatibility::CompatibilityProfile>,
+) -> Result<()> {
+    let mut owners: BTreeMap<&str, &str> = BTreeMap::new();
+    for entry in pending {
+        if entry.action == Action::Remove {
+            continue;
+        }
+        let Some(profile) = target_profiles.get(entry.instance_name()) else {
+            continue;
+        };
+        for component in profile.components.keys() {
+            let owner = *owners.entry(component).or_insert(&entry.product);
+            if owner != entry.product {
+                bail!(
+                    "products {owner} and {} both declare component {component}, so they cannot both be deployed in {env}",
+                    entry.product
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn classify_change(current: &str, desired: &str) -> Action {
     match (
         semver::Version::parse(current),
@@ -1560,6 +1589,7 @@ async fn compute_snapshot_with_policy(
             target_profiles.insert(instance.to_string(), profile);
         }
     }
+    refuse_shared_components(env, &pending, &target_profiles)?;
     let mut installed_profiles = BTreeMap::new();
     for (key, value) in &env_obj.properties {
         let Some(instance) = key.strip_prefix("deployed.") else {
@@ -4522,16 +4552,16 @@ mod tests {
         let pin = "a".repeat(40);
         let publish = |product: &str, extra: &str| {
             format!(
-                "[product]\nname = \"{product}\"\nversion = \"1.0.0\"\n[deploy]\ninstall = \"true\"\n[compatibility]\nversion = 1\nmax_evidence_age_ms = 60000\n[compatibility.components.main.pin]\nkind = \"revision\"\nvalue = \"{pin}\"\n{extra}"
+                "[product]\nname = \"{product}\"\nversion = \"1.0.0\"\n[deploy]\ninstall = \"true\"\n[compatibility]\nversion = 1\nmax_evidence_age_ms = 60000\n[compatibility.components.{product}.pin]\nkind = \"revision\"\nvalue = \"{pin}\"\n{extra}"
             )
         };
         let db_raw = publish(
             "db",
-            "[compatibility.components.main.provides]\ndatabase = \"1.0.0\"\n",
+            "[compatibility.components.db.provides]\ndatabase = \"1.0.0\"\n",
         );
         let app_raw = publish(
             "app",
-            "[compatibility.components.main.requires]\ndatabase = \"1.0.0\"\n",
+            "[compatibility.components.app.requires]\ndatabase = \"1.0.0\"\n",
         );
         for (product, raw) in [("db", &db_raw), ("app", &app_raw)] {
             let dir = root.join(product);
@@ -4557,28 +4587,31 @@ mod tests {
             .unwrap();
         subscribe(&mut ctx, "local", "db", "stable").await.unwrap();
         subscribe(&mut ctx, "local", "app", "stable").await.unwrap();
-        let evidence = |digest: String, requires, provides, contracts| CompatibilityEvidence {
-            version: 1,
-            release_digest: digest,
-            environment: "local".into(),
-            observed_at_ms: crate::now_millis() - 1_000,
-            components: BTreeMap::from([(
-                "main".into(),
-                ComponentObservation {
-                    pin: ComponentPin::Revision(pin.clone()),
-                    requires,
-                    provides,
-                },
-            )]),
-            contracts,
-            capabilities: Vec::new(),
-            schema_version: None,
-            migration: MigrationState::Stable,
+        let evidence = |component: &str, digest: String, requires, provides, contracts| {
+            CompatibilityEvidence {
+                version: 1,
+                release_digest: digest,
+                environment: "local".into(),
+                observed_at_ms: crate::now_millis() - 1_000,
+                components: BTreeMap::from([(
+                    component.into(),
+                    ComponentObservation {
+                        pin: ComponentPin::Revision(pin.clone()),
+                        requires,
+                        provides,
+                    },
+                )]),
+                contracts,
+                capabilities: Vec::new(),
+                schema_version: None,
+                migration: MigrationState::Stable,
+            }
         };
         crate::software_compatibility::record_evidence(
             &mut ctx,
             "local",
             evidence(
+                "db",
                 crate::manifest::digest(&db_raw),
                 BTreeMap::new(),
                 BTreeMap::from([("database".into(), "1.0.0".into())]),
@@ -4591,6 +4624,7 @@ mod tests {
             &mut ctx,
             "local",
             evidence(
+                "app",
                 crate::manifest::digest(&app_raw),
                 BTreeMap::from([("database".into(), "1.0.0".into())]),
                 BTreeMap::new(),

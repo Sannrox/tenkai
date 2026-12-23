@@ -3314,6 +3314,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_products_that_share_a_component_are_refused_at_planning() {
+        let root = std::env::temp_dir().join(format!(
+            "tenkai-compat-shared-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut ctx = crate::client::Ctx::embedded(root.join("state.db")).unwrap();
+        crate::ontology::register(&mut ctx).await.unwrap();
+        crate::environment::env_add(&mut ctx, "local", "fixture")
+            .await
+            .unwrap();
+        let actor = crate::auth_context::test_management_context("compatibility-test");
+        for product in ["compat-db", "compat-other"] {
+            let (mut profile, mut evidence) = fixture();
+            profile.max_evidence_age_ms = 100_000;
+            evidence.release_digest =
+                publish_signed_release(&mut ctx, &root, product, "1.0.0", profile).await;
+            evidence.environment = "local".into();
+            evidence.observed_at_ms = crate::now_millis();
+            record_evidence(&mut ctx, "local", evidence).await.unwrap();
+            crate::catalog::promote(&mut ctx, &actor, &format!("{product}@1.0.0"), "stable")
+                .await
+                .unwrap();
+        }
+
+        // Either one alone plans.
+        crate::environment::subscribe(&mut ctx, "local", "compat-db", "stable")
+            .await
+            .unwrap();
+        crate::plan::create(&mut ctx, "local").await.unwrap();
+        crate::environment::subscribe(&mut ctx, "local", "compat-other", "stable")
+            .await
+            .unwrap();
+        let refused = crate::plan::create(&mut ctx, "local")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("compat-db and compat-other both declare component web"),
+            "{refused}"
+        );
+        drop(ctx);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn instances_of_one_product_share_component_identities() {
         let root = std::env::temp_dir().join(format!(
             "tenkai-compat-instances-{}-{}",
