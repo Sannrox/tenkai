@@ -2196,6 +2196,7 @@ async fn admit_reconcile_dependency(
         if let crate::software_compatibility::CompatibilityFailure::AmbiguousContract {
             contract,
             candidates: names,
+            dependent: None,
         } = failure
         {
             candidates.insert(contract.clone(), names.clone());
@@ -5150,6 +5151,7 @@ mod tests {
                 &crate::software_compatibility::CompatibilityFailure::AmbiguousContract {
                     contract: "database".into(),
                     candidates: vec!["db-a".into(), "db-b".into()],
+                    dependent: None
                 }
             ),
             "{blocked:?}"

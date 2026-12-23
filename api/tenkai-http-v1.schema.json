@@ -1990,6 +1990,10 @@
             "contract": {
               "type": "string"
             },
+            "dependent": {
+              "description": "Deployed instance whose requirement this is. Omitted when it is the\nevaluated release's own.",
+              "type": "string"
+            },
             "reason": {
               "const": "missing_contract",
               "type": "string"
@@ -2012,6 +2016,10 @@
             "contract": {
               "type": "string"
             },
+            "dependent": {
+              "description": "Deployed instance whose requirement this is. Omitted when it is the\nevaluated release's own.",
+              "type": "string"
+            },
             "reason": {
               "const": "ambiguous_contract",
               "type": "string"
@@ -2026,6 +2034,10 @@
         {
           "properties": {
             "contract": {
+              "type": "string"
+            },
+            "dependent": {
+              "description": "Deployed instance whose requirement this is. Omitted when it is the\nevaluated release's own.",
               "type": "string"
             },
             "reason": {
