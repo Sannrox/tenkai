@@ -9445,6 +9445,10 @@
           },
           "type": "array"
         },
+        "recalled": {
+          "description": "Whether the release is recalled, by its own recall or a range. Omitted\nwhen it is not; `status` is the signature verification alone.",
+          "type": "boolean"
+        },
         "release_id": {
           "type": "string"
         },

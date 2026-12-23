@@ -4753,7 +4753,8 @@ fn summarize_environment_plan(plan: Plan, cap_steps: bool) -> Result<Environment
     })
 }
 
-fn operator_safe_status_detail(plan: &Plan) -> String {
+/// Why `plan` is in its state, without stored executor output.
+pub fn operator_safe_status_detail(plan: &Plan) -> String {
     match plan.state {
         PlanState::Blocked if plan.maintenance_blocked => {
             let mut detail = String::from("blocked outside the configured maintenance window");

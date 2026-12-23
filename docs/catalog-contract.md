@@ -40,8 +40,9 @@ Its Rust contract version is `CATALOG_CONTRACT_VERSION = 1`.
   bound of an open-ended range; a range never widens. `release recall <product>
   --from <from> --exclude <version> --reason <text>` subtracts one version from
   that range at lookup; `--remove-exclusion` recalls it through the range again.
-  An exclusion lifts only the range. `release inspect` names the range that
-  currently recalls a release and lists that range's exclusions.
+  An exclusion lifts only the range. `release inspect` reports
+  `"recalled": true` for a recalled release, names the range that currently
+  recalls it, and lists that range's exclusions.
   `GET /v1/releases/{release}/recall`
   and `GET /v1/products/{product}/recall-ranges` project those recorded facts,
   including remaining `deployed_release` instances, over `tenkai.http.v1`.

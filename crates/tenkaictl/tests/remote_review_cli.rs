@@ -57,6 +57,31 @@ fn remote_plan_show_and_release_inspect_match_embedded() {
     );
     assert_eq!(remote.ok(&["release", "inspect", "web@1.0.0"]), inspected);
 
+    // Neither target passes off a withdrawn plan or a recalled release as
+    // deployable.
+    assert!(!shown.contains("state:"), "{shown}");
+    assert!(!inspected.contains("recalled"), "{inspected}");
+    cli.ok(&[
+        "plan",
+        "withdraw",
+        &plan,
+        "--env",
+        "local",
+        "--reason",
+        "made by mistake",
+    ]);
+    let withdrawn = cli.ok(&["plan", "show", &plan]);
+    assert!(
+        withdrawn.contains("state: failed: withdrawn by ")
+            && withdrawn.contains(": made by mistake"),
+        "{withdrawn}"
+    );
+    assert_eq!(remote.ok(&["plan", "show", &plan]), withdrawn);
+    cli.ok(&["release", "recall", "web@1.0.0"]);
+    let recalled = cli.ok(&["release", "inspect", "web@1.0.0"]);
+    assert!(recalled.contains(r#""recalled": true"#), "{recalled}");
+    assert_eq!(remote.ok(&["release", "inspect", "web@1.0.0"]), recalled);
+
     // Neither has a json-v1 result, and both targets refuse the same way.
     for args in [
         ["--output", "json-v1", "plan", "show", &plan],

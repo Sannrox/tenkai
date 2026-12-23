@@ -205,6 +205,8 @@ fn overlay_close(range: &mut RecallRange, close: &crate::pb::record::Object) {
     }
 }
 
+/// Recorded ranges for `product`, ordered by `--from` in semver precedence,
+/// ties broken by the raw string.
 async fn list_product_ranges(ctx: &mut Ctx, product: &str) -> Result<Vec<RecallRange>> {
     let mut recorded = HashMap::new();
     let mut closes = HashMap::new();
@@ -266,21 +268,18 @@ async fn list_product_ranges(ctx: &mut Ctx, product: &str) -> Result<Vec<RecallR
         range.exclusions = active;
         ranges.push(range);
     }
+    ranges.sort_by(|left, right| from_order(&left.from, &right.from));
     Ok(ranges)
 }
 
-/// Recorded ranges for `product`, ordered by `--from` in semver precedence,
-/// ties broken by the raw string.
+/// Recorded ranges for `product`, in the order of [`list_product_ranges`].
 pub async fn list_recall_ranges(ctx: &mut Ctx, product: &str) -> Result<RecallRangePage> {
     validate_identifier("product", product)?;
-    let mut items: Vec<RecallRangeView> = list_product_ranges(ctx, product)
+    let items = list_product_ranges(ctx, product)
         .await?
         .iter()
         .map(RecallRangeView::from)
         .collect();
-    items.sort_by(|left, right| {
-        from_order(&left.from, &right.from).then_with(|| left.product.cmp(&right.product))
-    });
     Ok(RecallRangePage { items })
 }
 
@@ -294,7 +293,7 @@ fn from_order(left: &str, right: &str) -> std::cmp::Ordering {
     .then_with(|| left.cmp(right))
 }
 
-/// The first recorded range that currently covers `release_id`.
+/// The range with the lowest `--from` that currently covers `release_id`.
 pub(crate) async fn covering_recall_range(
     ctx: &mut Ctx,
     release_id: &str,
@@ -338,9 +337,6 @@ pub(crate) async fn bounds_covering_recall_ranges(
             ranges.push(range);
         }
     }
-    ranges.sort_by(|left, right| {
-        from_order(&left.from, &right.from).then_with(|| left.product.cmp(&right.product))
-    });
     Ok(ranges)
 }
 
@@ -971,6 +967,14 @@ install = "true"
         record_recall_range(&mut ctx, &actor, "api", "1.2.0", None, "later defect")
             .await
             .unwrap();
+        // Both ranges cover 1.2.0; every read names the same one.
+        for _ in 0..16 {
+            let view = crate::catalog::inspect_release(&mut ctx, "api@1.2.0")
+                .await
+                .unwrap();
+            assert!(view.recalled);
+            assert_eq!(view.recall_range.as_deref(), Some("api [1.0.0, 1.3.0)"));
+        }
         let _ = recall(&mut ctx, &actor, "api@1.1.0").await.unwrap();
         exclude_from_recall_range(
             &mut ctx,
