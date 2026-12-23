@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::product_kind::{CleanupPolicy, ProductTarget};
+use crate::software_compatibility::Admission;
 
 /// Refresh the environment fence and re-check release content integrity.
 ///
@@ -38,6 +39,7 @@ pub(super) async fn activate(
     lease: &EnvironmentLease,
     content: &ReleaseContent,
     adapters: TargetAdapters<'_>,
+    admission: Admission,
 ) -> Result<Result<(), String>> {
     if let Some(refusal) = sealed_refusal(content) {
         return Ok(Err(refusal));
@@ -48,6 +50,7 @@ pub(super) async fn activate(
         &content.manifest,
         &content.manifest_digest,
         content.instance_name(),
+        admission,
     )
     .await?;
     // Every activation, a restore included, lands only in an allowed placement.
@@ -306,6 +309,7 @@ pub(super) async fn restart(
         &content.manifest,
         &content.manifest_digest,
         content.instance_name(),
+        Admission::Step,
     )
     .await?;
     // Every activation, a restore included, lands only in an allowed placement.
@@ -355,7 +359,7 @@ pub(super) async fn restart(
         };
         return Ok(result);
     }
-    activate(ctx, lease, content, adapters).await
+    activate(ctx, lease, content, adapters, Admission::Step).await
 }
 
 /// Stop the current pin without unsubscribing or changing the recorded version.
@@ -381,6 +385,7 @@ pub(super) async fn stop(
         &content.manifest,
         &content.manifest_digest,
         content.instance_name(),
+        Admission::Step,
     )
     .await?;
     crate::topology::require_manifest_placement(ctx, &content.environment, &content.manifest)

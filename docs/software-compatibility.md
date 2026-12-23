@@ -282,9 +282,14 @@ and artifact verification still apply normally.
 
 Rollback checks the previous release against current observations and schema
 state before removing the outgoing release or activating the previous one.
-Automatic recovery and restart also check compatibility before activation. Keep
-fresh evidence for rollback targets when preparing an upgrade; a historical
-successful deployment does not prove that an older release fits today's schema.
+Restart also checks compatibility before activation. Keep fresh evidence for
+rollback targets when preparing an upgrade; a historical successful deployment
+does not prove that an older release fits today's schema.
+
+When an upgrade fails, the automatic restore of the previous release accepts
+expired evidence, because that release was admitted when it was deployed. An
+observation that contradicts its profile, such as an unsupported schema, still
+refuses the restore.
 
 The [compatibility preflight research](research/software-compatibility-preflight.md) records the
 primary sources behind the dependency-graph approach and the stricter evidence

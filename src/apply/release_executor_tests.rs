@@ -370,6 +370,102 @@ async fn a_failed_upgrade_restores_through_the_previous_release_executor() {
     assert_eq!(fixture.deployed("api").await.as_deref(), Some("1.0.0"));
 }
 
+/// Record what `web@version` observes in `local`, replacing earlier evidence.
+async fn observe_web(fixture: &mut Fixture, version: &str, schema: u64, age_ms: i64) {
+    let release = fixture
+        .ctx
+        .get(&crate::ontology::release_id("web", version))
+        .await
+        .unwrap()
+        .unwrap();
+    let digest = release.properties["digest"].clone();
+    for old in fixture
+        .ctx
+        .find_by_property(
+            crate::software_compatibility::EVIDENCE_KIND,
+            "release_digest",
+            &digest,
+        )
+        .await
+        .unwrap()
+    {
+        fixture.ctx.delete(&old.id).await.unwrap();
+    }
+    let evidence = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "environment": "local",
+        "release_digest": digest,
+        "observed_at_ms": crate::now_millis() - age_ms,
+        "components": {"web": {
+            "pin": {"kind": "revision", "value": "a".repeat(40)},
+            "requires": {}, "provides": {}
+        }},
+        "contracts": {},
+        "capabilities": [],
+        "schema_version": schema,
+        "migration": "stable"
+    }))
+    .unwrap();
+    crate::software_compatibility::record_evidence(&mut fixture.ctx, "local", evidence)
+        .await
+        .unwrap();
+}
+
+/// The previous release was admitted when it was deployed: evidence that only
+/// expired since does not block its restore, an unsupported schema does.
+#[tokio::test]
+async fn a_failed_upgrade_restores_over_expired_but_not_contradicting_evidence() {
+    const EXPIRED_MS: i64 = 3_600_000;
+    for (schema, restored) in [(1, true), (2, false)] {
+        let mut fixture = Fixture::new("restore-evidence").await;
+        let recorder = Arc::new(Recorder::default());
+        let executors = SoftwareExecutors::with_default(recorder.clone());
+        for version in ["1.0.0", "2.0.0"] {
+            fixture
+                .release(
+                    "web",
+                    version,
+                    &format!(
+                        "install = \"true\"\n[compatibility]\nversion = 1\nmax_evidence_age_ms = 600000\n[compatibility.schema]\nminimum = 1\nmaximum = 1\nmigration = \"stable\"\n[compatibility.components.web.pin]\nkind = \"revision\"\nvalue = \"{}\"",
+                        "a".repeat(40)
+                    ),
+                )
+                .await;
+            observe_web(&mut fixture, version, 1, 0).await;
+            if version == "1.0.0" {
+                fixture.apply(&executors).await.unwrap();
+            }
+        }
+        observe_web(&mut fixture, "1.0.0", schema, EXPIRED_MS).await;
+        recorder.fail_version("2.0.0");
+
+        let outcomes = fixture.apply(&executors).await.unwrap();
+
+        let next = crate::plan::create_with(&mut fixture.ctx, "local", &executors).await;
+        if restored {
+            assert_eq!(
+                statuses(&outcomes),
+                [StepOutcomeStatus::RolledBack],
+                "{outcomes:?}"
+            );
+            assert_eq!(recorder.applied(), ["web@1.0.0"]);
+            assert_eq!(fixture.deployed("web").await.as_deref(), Some("1.0.0"));
+            next.unwrap();
+        } else {
+            assert_eq!(
+                statuses(&outcomes),
+                [StepOutcomeStatus::Failed],
+                "{outcomes:?}"
+            );
+            assert!(
+                outcomes[0].detail.contains("UnsupportedSchema"),
+                "{outcomes:?}"
+            );
+            next.unwrap_err();
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_unavailable_target_leaves_the_deployment_as_it_was_until_it_exists() {
     let mut fixture = Fixture::new("target").await;
