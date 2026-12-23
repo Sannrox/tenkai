@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use tenkai::{client, inventory, maintenance, plan};
 
 use crate::env_args::{
@@ -663,8 +663,18 @@ pub(crate) async fn compatibility(
     command: crate::env_args::CompatibilityCommand,
 ) -> Result<()> {
     match command {
-        crate::env_args::CompatibilityCommand::Record { env, evidence } => {
-            let evidence = serde_json::from_slice(&std::fs::read(evidence)?)?;
+        crate::env_args::CompatibilityCommand::Record {
+            env,
+            evidence,
+            release,
+        } => {
+            let evidence = match &release.release {
+                Some(spec) => {
+                    let inspected = tenkai::catalog::inspect_release(ctx, spec).await?;
+                    release_observation(&env, inspected, release)?
+                }
+                None => read_observation(evidence)?,
+            };
             tenkai::software_compatibility::record_evidence(ctx, &env, evidence).await?;
             println!("recorded software compatibility evidence for {env}");
         }
@@ -675,6 +685,53 @@ pub(crate) async fn compatibility(
         }
     }
     Ok(())
+}
+
+/// The complete observation document an operator wrote.
+pub(crate) fn read_observation(
+    path: Option<std::path::PathBuf>,
+) -> Result<tenkai::software_compatibility::CompatibilityEvidence> {
+    let path = path.ok_or_else(|| anyhow::anyhow!("pass an observation file or --release"))?;
+    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+}
+
+/// The observation for an inspected release plus what the operator observed.
+pub(crate) fn release_observation(
+    env: &str,
+    release: tenkai::catalog::ReleaseVerificationView,
+    observed: crate::env_args::ReleaseObservation,
+) -> Result<tenkai::software_compatibility::CompatibilityEvidence> {
+    use crate::env_args::ObservedMigration;
+    use tenkai::software_compatibility::{EnvironmentObservation, MigrationState};
+    let Some(profile) = &release.compatibility else {
+        bail!(
+            "release {}@{} declares no compatibility profile, so it needs no evidence",
+            release.product,
+            release.version
+        );
+    };
+    let mut contracts = std::collections::BTreeMap::new();
+    for (name, version) in observed.contracts {
+        if contracts.insert(name.clone(), version).is_some() {
+            bail!("--contract {name} is given twice");
+        }
+    }
+    profile
+        .observe(
+            &release.manifest_digest,
+            env,
+            tenkai::now_millis(),
+            EnvironmentObservation {
+                contracts,
+                capabilities: observed.capabilities,
+                schema_version: observed.schema_version,
+                migration: observed.migration.map(|state| match state {
+                    ObservedMigration::Stable => MigrationState::Stable,
+                    ObservedMigration::Pending => MigrationState::Pending,
+                }),
+            },
+        )
+        .context("pass --schema-version and --migration")
 }
 
 pub(crate) fn print_compatibility_report(

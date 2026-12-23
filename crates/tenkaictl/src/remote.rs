@@ -460,8 +460,25 @@ pub(crate) async fn run(
             command: EnvCommand::Compatibility { command },
         } => {
             match command {
-                crate::env_args::CompatibilityCommand::Record { env, evidence } => {
-                    let evidence = serde_json::from_slice(&std::fs::read(evidence)?)?;
+                crate::env_args::CompatibilityCommand::Record {
+                    env,
+                    evidence,
+                    release,
+                } => {
+                    let evidence = match &release.release {
+                        Some(spec) => {
+                            let inspected = crate::remote_catalog::inspect_release(
+                                &client,
+                                spec,
+                                "env compatibility record --release",
+                            )
+                            .await?;
+                            crate::embedded_env_config::release_observation(
+                                &env, inspected, release,
+                            )?
+                        }
+                        None => crate::embedded_env_config::read_observation(evidence)?,
+                    };
                     client
                         .record_software_compatibility_evidence(&env, &evidence)
                         .await?;

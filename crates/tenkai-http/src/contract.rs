@@ -1610,6 +1610,15 @@ mod tests {
             "part of the signed provenance envelope",
         ),
         ("ChangeSetMember", "part of the digest-bound change-set pin"),
+        (
+            "CompatibilityProfile",
+            "part of the signed release manifest",
+        ),
+        (
+            "ComponentRequirement",
+            "part of the signed release manifest",
+        ),
+        ("SchemaRequirement", "part of the signed release manifest"),
     ];
 
     /// The `$defs` names `roots` reach, following `$ref`s.

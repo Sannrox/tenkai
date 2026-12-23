@@ -393,6 +393,7 @@ pub(super) fn verification_view(
                 provenance: Some(evidence.provenance),
                 governance_provenance: stored_provenance(release)?,
                 change_set_pin: change_set_pin::stored_projection(release)?,
+                compatibility: None,
                 recall_range: None,
                 recall_range_exclusions: Vec::new(),
             })
@@ -415,6 +416,7 @@ pub(super) fn verification_view(
                 provenance: None,
                 governance_provenance: stored_provenance(release)?,
                 change_set_pin: change_set_pin::stored_projection(release)?,
+                compatibility: None,
                 recall_range: None,
                 recall_range_exclusions: Vec::new(),
             })
@@ -423,10 +425,34 @@ pub(super) fn verification_view(
     }
 }
 
+/// The `[compatibility]` table of the stored manifest `manifest_digest` names.
+fn declared_compatibility(
+    release: &Object,
+    manifest_digest: &str,
+) -> Result<Option<crate::software_compatibility::CompatibilityProfile>> {
+    /// Only this table, so a release published under older manifest rules
+    /// stays inspectable.
+    #[derive(serde::Deserialize)]
+    struct Declared {
+        compatibility: Option<crate::software_compatibility::CompatibilityProfile>,
+    }
+    let Some(raw) = release.properties.get("manifest") else {
+        return Ok(None);
+    };
+    if manifest::digest(raw) != manifest_digest {
+        bail!(
+            "stored manifest of release {} does not match its digest",
+            release.id
+        );
+    }
+    Ok(toml::from_str::<Declared>(raw)?.compatibility)
+}
+
 pub async fn inspect_release(ctx: &mut Ctx, spec: &str) -> Result<ReleaseVerificationView> {
     let release = release_for_spec(ctx, spec).await?;
     let properties = stored_verification_properties(ctx, &release).await?;
     let mut view = verification_view(&release, &properties)?;
+    view.compatibility = declared_compatibility(&release, &view.manifest_digest)?;
     view.recall_range = super::recall_range::covering_recall_range(ctx, &release.id)
         .await?
         .map(|range| range.label());

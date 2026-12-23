@@ -637,10 +637,50 @@ pub(crate) enum MaintenanceCommand {
     Repair { env: String },
 }
 
+/// What the operator observed for a release whose profile Tenkai stores.
+#[derive(clap::Args)]
+pub(crate) struct ReleaseObservation {
+    /// Published release to observe, as product@version.
+    #[arg(long)]
+    pub(crate) release: Option<String>,
+    /// Contract offered by a provider Tenkai does not install, as name=version.
+    #[arg(long = "contract", value_name = "NAME=VERSION", value_parser = parse_contract, requires = "release", conflicts_with = "evidence")]
+    pub(crate) contracts: Vec<(String, String)>,
+    /// Capability the environment has.
+    #[arg(long = "capability", requires = "release", conflicts_with = "evidence")]
+    pub(crate) capabilities: Vec<String>,
+    /// Data schema version in the environment.
+    #[arg(long, requires = "release", conflicts_with = "evidence")]
+    pub(crate) schema_version: Option<u64>,
+    /// Data migration state in the environment.
+    #[arg(long, value_enum, requires = "release", conflicts_with = "evidence")]
+    pub(crate) migration: Option<ObservedMigration>,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum ObservedMigration {
+    Stable,
+    Pending,
+}
+
+fn parse_contract(raw: &str) -> Result<(String, String), String> {
+    raw.split_once('=')
+        .map(|(name, version)| (name.to_owned(), version.to_owned()))
+        .ok_or_else(|| format!("expected <name>=<version>, got {raw:?}"))
+}
+
 #[derive(Subcommand)]
 pub(crate) enum CompatibilityCommand {
-    /// Store a versioned observation JSON document for one environment.
-    Record { env: String, evidence: PathBuf },
+    /// Record a compatibility observation for one environment. Name a
+    /// published release to derive it from the signed manifest, or pass a
+    /// complete observation JSON document.
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["evidence", "release"])))]
+    Record {
+        env: String,
+        evidence: Option<PathBuf>,
+        #[command(flatten)]
+        release: ReleaseObservation,
+    },
     /// Print the compatibility report for product@version; fail if blocked.
     Check { env: String, release: String },
 }
