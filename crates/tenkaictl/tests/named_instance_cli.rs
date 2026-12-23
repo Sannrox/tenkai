@@ -174,4 +174,14 @@ fn remote_adopt_and_reconcile_address_a_named_instance() {
         "{applied}"
     );
     assert_eq!(deployed(&cli), recorded(&["web-a", "web-b"]));
+
+    // A recall that removes the release elsewhere is still a warning here.
+    cli.ok(&["env", "add", "other"]);
+    cli.ok(&["release", "recall", "web@1.0.0", "--env", "other"]);
+    let status = cli.ok(&["status", "--env", "local"]);
+    assert_eq!(
+        status.matches("  recalled, removal not in scope").count(),
+        2,
+        "{status}"
+    );
 }
