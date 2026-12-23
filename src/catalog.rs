@@ -486,10 +486,19 @@ pub struct ReleaseVerificationView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub recall_range: Option<String>,
-    /// Exclusions on the range whose bounds cover this release, even when this
-    /// version is one of them. Empty when no such range exists.
+    /// Exclusions on the first of `recall_ranges`, even when this version is
+    /// one of them. Empty when no range covers this release.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recall_range_exclusions: Vec<RecallRangeExclusionView>,
+    /// Every range whose bounds cover this release, each with its exclusions,
+    /// ordered by `from`. A range that excludes this version does not recall it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recall_ranges: Vec<RecallRangeView>,
+    /// Environments the release's own recall removes it from. Omitted when
+    /// removal is fleet-wide or the release has no recall of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
+    pub recall_removal_scope: Option<Vec<String>>,
 }
 
 fn parse_release_spec(spec: &str) -> Result<(&str, &str)> {
@@ -1611,22 +1620,24 @@ pub async fn widen_recall(
     }
 }
 
-/// Whether this environment is in the recall's removal scope. No claim, or a
-/// claim without `removal_scope`, covers the fleet.
+/// Environments the recall of `release_id` removes it from. `None`, for no
+/// claim or a claim without `removal_scope`, covers the fleet.
+async fn recall_removal_scope(ctx: &mut Ctx, release_id: &str) -> Result<Option<Vec<String>>> {
+    Ok(ctx
+        .get(&release_recall_id(release_id))
+        .await?
+        .filter(|object| object.kind == KIND_RELEASE_RECALL)
+        .and_then(|claim| parse_removal_scope(&claim.properties)))
+}
+
+/// Whether this environment is in the recall's removal scope.
 pub(crate) async fn recall_removal_covers(
     ctx: &mut Ctx,
     release_id: &str,
     environment: &str,
 ) -> Result<bool> {
-    let Some(claim) = ctx
-        .get(&release_recall_id(release_id))
-        .await?
-        .filter(|object| object.kind == KIND_RELEASE_RECALL)
-    else {
-        return Ok(true);
-    };
     Ok(scope_covers(
-        parse_removal_scope(&claim.properties).as_deref(),
+        recall_removal_scope(ctx, release_id).await?.as_deref(),
         environment,
     ))
 }

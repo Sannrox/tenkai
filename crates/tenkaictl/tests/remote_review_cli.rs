@@ -77,9 +77,39 @@ fn remote_plan_show_and_release_inspect_match_embedded() {
         "{withdrawn}"
     );
     assert_eq!(remote.ok(&["plan", "show", &plan]), withdrawn);
-    cli.ok(&["release", "recall", "web@1.0.0"]);
+    cli.ok(&["release", "recall", "web@1.0.0", "--env", "local"]);
+    for from in ["0.9.0", "1.0.0"] {
+        cli.ok(&[
+            "release", "recall", "web", "--from", from, "--reason", "defect",
+        ]);
+    }
+    cli.ok(&[
+        "release",
+        "recall",
+        "web",
+        "--from",
+        "1.0.0",
+        "--exclude",
+        "1.0.0",
+        "--reason",
+        "not affected",
+    ]);
     let recalled = cli.ok(&["release", "inspect", "web@1.0.0"]);
-    assert!(recalled.contains(r#""recalled": true"#), "{recalled}");
+    let view: serde_json::Value = serde_json::from_str(&recalled).unwrap();
+    assert_eq!(view["recalled"], true, "{recalled}");
+    assert_eq!(view["recall_removal_scope"], serde_json::json!(["local"]));
+    let ranges: Vec<_> = view["recall_ranges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|range| {
+            (
+                range["from"].as_str().unwrap(),
+                range["exclusions"][0]["version"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(ranges, [("0.9.0", None), ("1.0.0", Some("1.0.0"))]);
     assert_eq!(remote.ok(&["release", "inspect", "web@1.0.0"]), recalled);
 
     // Neither has a json-v1 result, and both targets refuse the same way.

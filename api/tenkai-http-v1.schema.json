@@ -9439,9 +9439,23 @@
           "type": "string"
         },
         "recall_range_exclusions": {
-          "description": "Exclusions on the range whose bounds cover this release, even when this\nversion is one of them. Empty when no such range exists.",
+          "description": "Exclusions on the first of `recall_ranges`, even when this version is\none of them. Empty when no range covers this release.",
           "items": {
             "$ref": "#/$defs/RecallRangeExclusionView"
+          },
+          "type": "array"
+        },
+        "recall_ranges": {
+          "description": "Every range whose bounds cover this release, each with its exclusions,\nordered by `from`. A range that excludes this version does not recall it.",
+          "items": {
+            "$ref": "#/$defs/RecallRangeView"
+          },
+          "type": "array"
+        },
+        "recall_removal_scope": {
+          "description": "Environments the release's own recall removes it from. Omitted when\nremoval is fleet-wide or the release has no recall of its own.",
+          "items": {
+            "type": "string"
           },
           "type": "array"
         },

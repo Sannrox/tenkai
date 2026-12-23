@@ -397,6 +397,8 @@ pub(super) fn verification_view(
                 recalled: false,
                 recall_range: None,
                 recall_range_exclusions: Vec::new(),
+                recall_ranges: Vec::new(),
+                recall_removal_scope: None,
             })
         }
         "unsigned-development" => {
@@ -421,6 +423,8 @@ pub(super) fn verification_view(
                 recalled: false,
                 recall_range: None,
                 recall_range_exclusions: Vec::new(),
+                recall_ranges: Vec::new(),
+                recall_removal_scope: None,
             })
         }
         other => bail!("release has unknown verification status {other:?}"),
@@ -459,13 +463,17 @@ pub async fn inspect_release(ctx: &mut Ctx, spec: &str) -> Result<ReleaseVerific
     view.recall_range = super::recall_range::covering_recall_range(ctx, &release.id)
         .await?
         .map(|range| range.label());
-    view.recall_range_exclusions =
-        super::recall_range::bounds_covering_recall_ranges(ctx, &release.id)
-            .await?
-            .into_iter()
-            .next()
-            .map(|range| range.exclusions)
-            .unwrap_or_default();
+    view.recall_ranges = super::recall_range::bounds_covering_recall_ranges(ctx, &release.id)
+        .await?
+        .iter()
+        .map(Into::into)
+        .collect();
+    view.recall_range_exclusions = view
+        .recall_ranges
+        .first()
+        .map(|range| range.exclusions.clone())
+        .unwrap_or_default();
+    view.recall_removal_scope = super::recall_removal_scope(ctx, &release.id).await?;
     Ok(view)
 }
 
