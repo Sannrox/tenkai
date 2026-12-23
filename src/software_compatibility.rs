@@ -465,10 +465,15 @@ fn validate_contracts(contracts: &BTreeMap<String, String>) -> Result<()> {
         bail!("too many software contracts");
     }
     for (name, version) in contracts {
-        validate_identifier(name)?;
-        validate_contract_version(version)?;
+        validate_contract(name, version)?;
     }
     Ok(())
+}
+
+/// Check the name and version of one offered contract.
+pub fn validate_contract(name: &str, version: &str) -> Result<()> {
+    validate_identifier(name)?;
+    validate_contract_version(version)
 }
 
 fn validate_requirements(
