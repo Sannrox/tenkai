@@ -1860,6 +1860,13 @@
             "component": {
               "type": "string"
             },
+            "products": {
+              "description": "The products that declare it. Empty in reports from older servers.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "reason": {
               "const": "ambiguous_component",
               "type": "string"

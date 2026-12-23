@@ -2182,20 +2182,14 @@ async fn admit_reconcile_dependency(
     }
     let profile = stored_release_manifest(ctx, release).await?.compatibility;
     let Some(profile) = profile else {
-        return Err(crate::software_compatibility::CompatibilityBlocked {
-            report: eval.into(),
-        }
-        .into());
+        return Err(crate::software_compatibility::CompatibilityBlocked::new(release, eval).into());
     };
     let Some(unmet) = crate::software_compatibility::holdable_unmet_requirements(
         &eval.outcome,
         &eval.candidate_unmet,
         &profile,
     ) else {
-        return Err(crate::software_compatibility::CompatibilityBlocked {
-            report: eval.into(),
-        }
-        .into());
+        return Err(crate::software_compatibility::CompatibilityBlocked::new(release, eval).into());
     };
     let mut candidates = std::collections::BTreeMap::new();
     for failure in &eval.outcome.failures {
