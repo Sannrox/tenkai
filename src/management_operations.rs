@@ -3993,6 +3993,24 @@ impl ManagementOperations {
         ))
     }
 
+    /// `GET /v1/releases/{product}/{version}/verification`: the evidence
+    /// recorded when the release was published.
+    pub async fn inspect_release(
+        &self,
+        credential: &CredentialMaterial,
+        product: &str,
+        version: &str,
+    ) -> Result<crate::catalog::ReleaseVerificationView, ManagementError> {
+        let context = self.authenticate(credential)?;
+        Self::require_capability(&context, DeliveryCapability::Read)?;
+        Self::require_product_grant(&context, product)?;
+        let spec = format!("{product}@{version}");
+        let mut ctx = self.catalog_ctx(&context)?;
+        crate::catalog::inspect_release(&mut ctx, &spec)
+            .await
+            .map_err(map_catalog_error)
+    }
+
     pub async fn list_release_labels(
         &self,
         credential: &CredentialMaterial,

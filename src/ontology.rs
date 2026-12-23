@@ -190,6 +190,12 @@ pub fn package_migration_lock_id_in(partition: Option<&str>, environment: &str) 
 pub fn plan_id(env: &str, ts: i64, content_id: &str) -> String {
     format!("tenkai:plan:{env}:{ts}:{content_id}")
 }
+
+/// The environment a [`plan_id`] names.
+pub fn plan_id_environment(id: &str) -> Option<&str> {
+    let (env, _) = id.strip_prefix("tenkai:plan:")?.split_once(':')?;
+    Some(env)
+}
 pub fn deployment_id(env: &str, product: &str, ts: i64) -> String {
     format!("tenkai:deployment:{env}:{product}:{ts}")
 }

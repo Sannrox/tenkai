@@ -981,6 +981,72 @@
       ],
       "type": "object"
     },
+    "ChangeSetMember": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "ChangeSetPinProjection": {
+      "properties": {
+        "branch_id": {
+          "type": "string"
+        },
+        "closure_digest": {
+          "type": "string"
+        },
+        "contract": {
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/ChangeSetMember"
+          },
+          "type": "array"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "pin_digest": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "receipt_digest": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "namespace",
+        "branch_id",
+        "proposal_id",
+        "closure_digest",
+        "receipt_digest",
+        "pin_digest",
+        "status",
+        "members"
+      ],
+      "type": "object"
+    },
     "ChannelAdmitRequest": {
       "additionalProperties": false,
       "description": "Body of `POST /v1/products/{product}/channels/{channel}/admit`.",
@@ -6091,6 +6157,26 @@
         }
       ]
     },
+    "GovernedReference": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "digest"
+      ],
+      "type": "object"
+    },
     "GrantRuleList": {
       "description": "`GET /v1/grant-rules`: the stored rules and their generation.",
       "properties": {
@@ -8120,6 +8206,63 @@
       ],
       "type": "object"
     },
+    "ProvenanceProjection": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "envelope_digest": {
+          "type": "string"
+        },
+        "expires_at_unix_ms": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "governed_references": {
+          "items": {
+            "$ref": "#/$defs/GovernedReference"
+          },
+          "type": "array"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "issuer_key_id": {
+          "type": "string"
+        },
+        "observed_at_unix_ms": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "receipt_digest": {
+          "type": "string"
+        },
+        "receipt_schema": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "issuer",
+        "issuer_key_id",
+        "subject",
+        "envelope_digest",
+        "decision",
+        "receipt_schema",
+        "receipt_digest",
+        "governed_references",
+        "observed_at_unix_ms",
+        "expires_at_unix_ms"
+      ],
+      "type": "object"
+    },
     "ProviderView": {
       "description": "How a contract is satisfied in the deployed set.",
       "oneOf": [
@@ -9140,6 +9283,74 @@
         "manifest_digest",
         "artifact_digest",
         "provenance"
+      ],
+      "type": "object"
+    },
+    "ReleaseVerificationView": {
+      "description": "What Tenkai stored when it verified a published release.",
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "artifact_digest": {
+          "type": "string"
+        },
+        "change_set_pin": {
+          "$ref": "#/$defs/ChangeSetPinProjection"
+        },
+        "governance_provenance": {
+          "items": {
+            "$ref": "#/$defs/ProvenanceProjection"
+          },
+          "type": "array"
+        },
+        "manifest_digest": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "recall_range": {
+          "description": "Range that currently recalls this release, when any.",
+          "type": "string"
+        },
+        "recall_range_exclusions": {
+          "description": "Exclusions on the range whose bounds cover this release, even when this\nversion is one of them. Empty when no such range exists.",
+          "items": {
+            "$ref": "#/$defs/RecallRangeExclusionView"
+          },
+          "type": "array"
+        },
+        "release_id": {
+          "type": "string"
+        },
+        "signer_identity": {
+          "type": "string"
+        },
+        "signer_key_id": {
+          "type": "string"
+        },
+        "statement_digest": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "release_id",
+        "product",
+        "version",
+        "status",
+        "algorithm",
+        "manifest_digest",
+        "artifact_digest"
       ],
       "type": "object"
     },
@@ -11632,6 +11843,15 @@
           "$ref": "#/$defs/LabelChange"
         },
         "type": "array"
+      }
+    },
+    {
+      "auth": "read",
+      "method": "GET",
+      "path": "/v1/releases/{product}/{version}/verification",
+      "request": null,
+      "response": {
+        "$ref": "#/$defs/ReleaseVerificationView"
       }
     },
     {

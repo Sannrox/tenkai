@@ -447,29 +447,36 @@ impl std::fmt::Debug for PublishOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What Tenkai stored when it verified a published release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReleaseVerificationView {
     pub release_id: String,
     pub product: String,
     pub version: String,
     pub status: String,
     pub algorithm: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub signer_identity: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub signer_key_id: Option<String>,
     pub manifest_digest: String,
     pub artifact_digest: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub statement_digest: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub provenance: Option<release_signing::Provenance>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub governance_provenance: Vec<ProvenanceProjection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub change_set_pin: Option<ChangeSetPinProjection>,
     /// Range that currently recalls this release, when any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub recall_range: Option<String>,
     /// Exclusions on the range whose bounds cover this release, even when this
     /// version is one of them. Empty when no such range exists.

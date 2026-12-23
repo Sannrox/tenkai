@@ -15,6 +15,14 @@ pub enum RemoteFailure {
     Rejected { status: u16, detail: String },
 }
 
+impl RemoteFailure {
+    /// The server has no such route, as opposed to no such record: every
+    /// route answers a refusal with a body, the router's own 404 has none.
+    pub fn route_missing(&self) -> bool {
+        matches!(self, Self::Rejected { status: 404, detail } if detail.is_empty())
+    }
+}
+
 impl std::fmt::Display for RemoteFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -131,6 +139,23 @@ impl RemoteClient {
             &format!(
                 "/v1/environments/{}/labels/history",
                 encode_path_segment(environment)
+            ),
+        )
+        .await
+    }
+
+    /// The evidence recorded when the release was published.
+    pub async fn inspect_release(
+        &self,
+        product: &str,
+        version: &str,
+    ) -> anyhow::Result<tenkai::catalog::ReleaseVerificationView> {
+        self.request_json(
+            reqwest::Method::GET,
+            &format!(
+                "/v1/releases/{}/{}/verification",
+                encode_path_segment(product),
+                encode_path_segment(version)
             ),
         )
         .await

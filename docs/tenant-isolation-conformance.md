@@ -110,6 +110,7 @@ and are not registered.
 | `environment.retire` | `POST /v1/environments/{env}/retire` | Require management capability and tenant visibility; preserve tenant retirement evidence |
 | `environment.delivery_hold` | `GET /v1/environments/{env}/hold` | Read from the caller's tenant-bound catalog; a foreign id reads as empty |
 | `catalog.list_releases` | `GET /v1/releases` | List the caller's tenant-bound hub catalog (ADR 0038) |
+| `catalog.inspect_release` | `GET /v1/releases/{product}/{version}/verification` | Same as releases |
 | `catalog.list_channels` | `GET /v1/channels` | Same as releases |
 | `catalog.advisory_feed` | `GET /v1/advisory-feed` | Match against the caller's tenant-bound catalog |
 | `catalog.product_criticality` | `GET /v1/products/{product}/criticality` | Same as releases |

@@ -574,6 +574,13 @@ pub fn http_contract() -> Value {
         },
         Route {
             method: "GET",
+            path: "/v1/releases/{product}/{version}/verification",
+            auth: Auth::Read,
+            request: None,
+            response: schema::<tenkai::catalog::ReleaseVerificationView>(&mut g),
+        },
+        Route {
+            method: "GET",
             path: "/v1/releases/{product}/{version}/labels/history",
             auth: Auth::Read,
             request: None,
@@ -1594,6 +1601,15 @@ mod tests {
             "ApprovalBriefPolicy",
             "part of the digest-bound approval brief",
         ),
+        (
+            "ProvenanceProjection",
+            "stored with the release and compared with its signed envelopes",
+        ),
+        (
+            "GovernedReference",
+            "part of the signed provenance envelope",
+        ),
+        ("ChangeSetMember", "part of the digest-bound change-set pin"),
     ];
 
     /// The `$defs` names `roots` reach, following `$ref`s.

@@ -27,7 +27,7 @@ pub(crate) async fn run(
             ..
         } => {
             let stored = plan::load(ctx, &plan_id).await?;
-            crate::output::print_plan(&stored)?;
+            crate::output::print_plan(&stored);
         }
         Command::Plan {
             command:

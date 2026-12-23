@@ -237,6 +237,23 @@ pub(super) async fn inspect_plan(
     manage_result(state.management.inspect_plan(&credential, &plan_id).await)
 }
 
+pub(super) async fn inspect_release(
+    State(state): State<Arc<AppState>>,
+    Path((product, version)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let credential = match require_management(&headers) {
+        Ok(credential) => credential,
+        Err(error) => return *error,
+    };
+    manage_result(
+        state
+            .management
+            .inspect_release(&credential, &product, &version)
+            .await,
+    )
+}
+
 pub(super) async fn inspect_recall(
     State(state): State<Arc<AppState>>,
     Path(release): Path<String>,

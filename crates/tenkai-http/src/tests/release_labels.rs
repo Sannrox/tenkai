@@ -28,6 +28,8 @@ async fn remote_release_labels_require_management() {
         .await
         .unwrap_err();
     assert_forbidden(runtime_err, RUNTIME_DENIED);
+    let runtime_read = runtime.inspect_release("api", "1.0.0").await.unwrap_err();
+    assert_forbidden(runtime_read, RUNTIME_DENIED);
     let scoped_err = scoped
         .set_release_label("api", "1.0.0", "tier", "stable", "grouping")
         .await

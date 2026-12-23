@@ -164,7 +164,7 @@ content with a valid trusted signature. Concurrent claims are
 first-writer-wins; retries with the same evidence are idempotent and different
 evidence is rejected. Partial or conflicting evidence is never overwritten.
 
-Use `tenkaictl release inspect <product>@<version>` to query the stored status,
+Use `tenkaictl release inspect <product>@<version>` (embedded or remote) to query the stored status,
 signer, content digests, statement digest, and provenance. Use
 `tenkaictl release verify <product>@<version> --trust-roots <path>` to recompute
 the manifest and declared-artifact digests, strictly verify the retained

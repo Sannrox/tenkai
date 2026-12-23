@@ -232,6 +232,11 @@ pub fn tenant_visible_rpcs() -> &'static [TenantVisibleRpc] {
             surface: TenantVisibleSurface::Catalog,
         },
         TenantVisibleRpc {
+            id: "catalog.inspect_release",
+            path_template: "GET /v1/releases/{product}/{version}/verification",
+            surface: TenantVisibleSurface::Catalog,
+        },
+        TenantVisibleRpc {
             id: "catalog.inspect_recall",
             path_template: "GET /v1/releases/{release}/recall",
             surface: TenantVisibleSurface::Catalog,

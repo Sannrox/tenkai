@@ -197,15 +197,17 @@ async fn run(mut cli: Cli, effective_command: &mut Option<CommandName>) -> Resul
     };
     *effective_command = command_name(&cli.command, target);
     if cli.output == OutputFormat::JsonV1 && effective_command.is_none() {
-        let (code, message) = match target {
-            Target::Embedded => (
-                "unsupported_command",
-                "This command does not support tenkai.command-result/v1",
-            ),
-            Target::Remote => (
+        // `unsupported_target` promises that the other target has a result.
+        let (code, message) = if command_name(&cli.command, Target::Embedded).is_some() {
+            (
                 "unsupported_target",
                 "This command has no tenkai.command-result/v1 result with --target remote",
-            ),
+            )
+        } else {
+            (
+                "unsupported_command",
+                "This command does not support tenkai.command-result/v1",
+            )
         };
         return Err(reported_machine_failure(CommandResultV1::failed(
             CommandName::Invocation,

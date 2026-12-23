@@ -32,7 +32,7 @@ tenkaictl --output json-v1 plan --env prod
 tenkaictl plan show tenkai:plan:prod:1:opaque
 ```
 
-`plan` returns resource ids and counts in json-v1. The approval brief (proposer, blast radius, risky changes, `auto` or `require_human`, agent budget) prints on human `plan` and `plan show`. Remote `env inspect` returns it on `latest_plan.approval_brief`. Remote `plan` also needs `--generation`.
+`plan` returns resource ids and counts in json-v1. The approval brief (proposer, blast radius, risky changes, `auto` or `require_human`, agent budget) prints on embedded human `plan` and on `plan show`, embedded or remote. Remote `env inspect` also returns it on `latest_plan.approval_brief`. Remote `plan` also needs `--generation`.
 
 ## Human signs and records approval
 

@@ -14,6 +14,7 @@ the [1.0 listed surface](plans/1.0-surface.md).
 | `env subscribe` (`subscribe`) | yes | yes |
 | `plan` | yes | yes |
 | `plan show` | no | no |
+| `release inspect` | no | no |
 | `approval submit` (`approve`) | yes | yes |
 | `apply` | yes | yes |
 | `apply cancel` (`apply_cancel`) | yes | yes |
@@ -26,8 +27,10 @@ the [1.0 listed surface](plans/1.0-surface.md).
 | `env list` (`list_environments`) | yes | yes |
 | `fleet status` (`fleet_status`) | yes | yes |
 
-Any other command, or a `no` above, fails closed before contacting Tenkai with
-`unsupported_command` (embedded) or `unsupported_target` (remote).
+A command without a result on either target fails closed before contacting
+Tenkai with `unsupported_command`, the same on both targets. A command whose
+result only embedded mode has, such as `restart`, fails with
+`unsupported_target` on a remote one.
 
 Every supported invocation writes exactly one compact JSON object to standard
 output:

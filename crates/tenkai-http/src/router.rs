@@ -33,10 +33,10 @@ use super::inspect::{
     auth_session, backup_status, change_events, delivery_report, environment_approval_policy,
     environment_dependencies, environment_history, environment_status, fleet_status, health,
     inspect_advisory_feed, inspect_environment, inspect_plan, inspect_product_criticality,
-    inspect_product_owner, inspect_recall, instance_explain, list_channels, list_environments,
-    list_exposure_waivers, list_migrations, list_product_webhooks, list_recall_ranges,
-    list_releases, observed_runtime, oidc_client, openmetrics, plan_approvals, query_exposures,
-    ready, reconcile, take_backup,
+    inspect_product_owner, inspect_recall, inspect_release, instance_explain, list_channels,
+    list_environments, list_exposure_waivers, list_migrations, list_product_webhooks,
+    list_recall_ranges, list_releases, observed_runtime, oidc_client, openmetrics, plan_approvals,
+    query_exposures, ready, reconcile, take_backup,
 };
 use super::lifecycle::{
     admit_channel_instance, adopt_environment, apply_plan, approve_plan, canary_designations,
@@ -424,6 +424,10 @@ pub fn router(
             get(inspect_recall).post(recall_release),
         )
         .route("/v1/releases/{release}/recall/widen", post(widen_recall))
+        .route(
+            "/v1/releases/{product}/{version}/verification",
+            get(inspect_release),
+        )
         .route(
             "/v1/releases/{product}/{version}/labels/history",
             get(release_label_history),
