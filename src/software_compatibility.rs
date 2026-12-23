@@ -1396,7 +1396,13 @@ pub(crate) async fn report_manifest(
         })
         .collect();
     installed.sort();
-    let mut owned: BTreeSet<String> = profile.components.keys().cloned().collect();
+    // Instances of one product share its component identities; only another
+    // product reusing one is ambiguous.
+    let mut owners: BTreeMap<String, String> = profile
+        .components
+        .keys()
+        .map(|name| (name.clone(), manifest.product.name.clone()))
+        .collect();
     let mut installed_names = Vec::new();
     let mut installed_profiles = Vec::new();
     let mut deployed = DeployedOffers::new();
@@ -1427,7 +1433,10 @@ pub(crate) async fn report_manifest(
             continue;
         };
         for name in installed_profile.components.keys() {
-            if !owned.insert(name.clone()) {
+            let owner = owners
+                .entry(name.clone())
+                .or_insert_with(|| installed_manifest.product.name.clone());
+            if *owner != installed_manifest.product.name {
                 ambiguous.push(CompatibilityFailure::AmbiguousComponent {
                     component: name.clone(),
                 });
@@ -1442,6 +1451,7 @@ pub(crate) async fn report_manifest(
         installed_names.push(installed_instance.clone());
         installed_profiles.push(installed_profile);
     }
+    let owned = owners.into_keys().collect();
     let bindings = EnvironmentBindings::from_properties(&env.properties);
     let mut result = evaluate_owned(
         profile,
@@ -2736,7 +2746,7 @@ mod tests {
         let dir = root.join(format!("{product}-{version}"));
         std::fs::create_dir_all(&dir).unwrap();
         let mut manifest = crate::manifest::parse_raw(&format!(
-            "[product]\nname = \"{product}\"\nversion = \"{version}\"\n[deploy]\ninstall = \"true\"\nuninstall = \"true\"\n"
+            "[product]\nname = \"{product}\"\nversion = \"{version}\"\n[deploy]\ninstall = \"true\"\nuninstall = \"true\"\ninstances = \"many\"\n"
         ))
         .unwrap();
         manifest.compatibility = Some(profile);
@@ -3188,6 +3198,85 @@ mod tests {
         );
 
         drop(other);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn instances_of_one_product_share_component_identities() {
+        let root = std::env::temp_dir().join(format!(
+            "tenkai-compat-instances-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut ctx = crate::client::Ctx::embedded(root.join("state.db")).unwrap();
+        crate::ontology::register(&mut ctx).await.unwrap();
+        crate::environment::env_add(&mut ctx, "local", "fixture")
+            .await
+            .unwrap();
+        let actor = crate::auth_context::test_management_context("compatibility-test");
+        let executor = std::sync::Arc::new(crate::software_executor::FakeSoftwareExecutor::new());
+
+        for product in ["compat-db", "compat-other"] {
+            let (mut profile, mut evidence) = fixture();
+            profile.max_evidence_age_ms = 100_000;
+            evidence.release_digest =
+                publish_signed_release(&mut ctx, &root, product, "1.0.0", profile).await;
+            evidence.environment = "local".into();
+            evidence.observed_at_ms = crate::now_millis();
+            record_evidence(&mut ctx, "local", evidence).await.unwrap();
+        }
+        crate::catalog::promote(&mut ctx, &actor, "compat-db@1.0.0", "stable")
+            .await
+            .unwrap();
+
+        for instance in ["db-a", "db-b"] {
+            crate::environment::subscribe_instance(
+                &mut ctx,
+                "local",
+                "compat-db",
+                "stable",
+                Some(instance),
+            )
+            .await
+            .unwrap();
+            let plan = crate::plan::create(&mut ctx, "local").await.unwrap();
+            crate::apply::execute_with_options(
+                &mut ctx,
+                &plan.id,
+                execution_options(executor.clone()),
+            )
+            .await
+            .unwrap();
+        }
+        let states: Vec<_> = crate::environment::status(&mut ctx, "local")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| {
+                let state = crate::environment::status_state(&row);
+                (row.instance, state)
+            })
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("db-a".to_string(), "current"),
+                ("db-b".to_string(), "current")
+            ]
+        );
+
+        let other = report_outcome(&mut ctx, "local", "compat-other@1.0.0")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            other.failures,
+            [CompatibilityFailure::AmbiguousComponent {
+                component: "web".into()
+            }]
+        );
+        drop(ctx);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
