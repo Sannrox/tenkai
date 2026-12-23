@@ -83,6 +83,13 @@ fn embedded_record_derives_an_observation_planning_accepts() {
 
     let unstated = cli.fail(&record("web@1.0.0", &OBSERVED[..4]));
     assert!(unstated.contains("--schema-version"), "{unstated}");
+    for contract in ["database=1.3", "data base=1.3.0"] {
+        let malformed = cli.fail(&record("web@1.0.0", &["--contract", contract]));
+        assert!(
+            malformed.contains(&format!("'{contract}' for '--contract <NAME=VERSION>'")),
+            "{malformed}"
+        );
+    }
     let plain = cli.fail(&record("plain@1.0.0", &[]));
     assert!(plain.contains("no compatibility profile"), "{plain}");
 

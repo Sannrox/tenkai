@@ -664,9 +664,12 @@ pub(crate) enum ObservedMigration {
 }
 
 fn parse_contract(raw: &str) -> Result<(String, String), String> {
-    raw.split_once('=')
-        .map(|(name, version)| (name.to_owned(), version.to_owned()))
-        .ok_or_else(|| format!("expected <name>=<version>, got {raw:?}"))
+    let (name, version) = raw
+        .split_once('=')
+        .ok_or_else(|| format!("expected <name>=<version>, got {raw:?}"))?;
+    tenkai::software_compatibility::validate_contract(name, version)
+        .map_err(|error| error.to_string())?;
+    Ok((name.to_owned(), version.to_owned()))
 }
 
 #[derive(Subcommand)]
