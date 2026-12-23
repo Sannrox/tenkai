@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::host_executor::step::HostStepEnd;
+use crate::software_compatibility::Admission;
 
 #[derive(Clone)]
 struct StepContext<'a> {
@@ -126,6 +127,7 @@ pub(super) async fn execute(
             &content.manifest,
             &content.manifest_digest,
             content.instance_name(),
+            Admission::Step,
         )
         .await?;
         // Replica facts may have moved since the plan was made (#689).
@@ -234,7 +236,7 @@ pub(super) async fn execute(
     } else if step.action == Action::Restart {
         product_execution::restart(ctx, lease, &content, adapters.clone()).await
     } else {
-        product_execution::activate(ctx, lease, &content, adapters.clone()).await
+        product_execution::activate(ctx, lease, &content, adapters.clone(), Admission::Step).await
     } {
         Ok(result) => result,
         // Admission refusals before any mutation: nothing to clean up.
@@ -915,6 +917,7 @@ async fn recover_restart(
         step_context.lease,
         content,
         step_context.adapters.clone(),
+        Admission::Step,
     )
     .await
     {
@@ -1040,7 +1043,15 @@ async fn restore_previous(
     adapters: TargetAdapters<'_>,
 ) -> Result<(bool, String, DeploymentCause)> {
     let channel_note = crate::software_executor::rollback_channel_note(&content.product, version);
-    let restore_result = match product_execution::activate(ctx, lease, content, adapters).await {
+    let restore_result = match product_execution::activate(
+        ctx,
+        lease,
+        content,
+        adapters,
+        Admission::Restore,
+    )
+    .await
+    {
         Ok(Ok(())) => Ok(Ok(())),
         Ok(Err(detail)) => Ok(Err(crate::software_executor::format_software_phase_error(
             crate::software_executor::SoftwareDeployPhase::Restore,
@@ -1153,7 +1164,15 @@ async fn compensate_activation(
     if let (Some(previous), Some(pin)) = (step.from.as_deref(), step.restore.as_ref())
         && let Ok(previous_content) = admit_release(ctx, pin, environment, step, false).await
     {
-        match product_execution::activate(ctx, lease, &previous_content, adapters).await {
+        match product_execution::activate(
+            ctx,
+            lease,
+            &previous_content,
+            adapters,
+            Admission::Restore,
+        )
+        .await
+        {
             Ok(Ok(())) => {
                 restored = crate::environment::record_deployed(
                     ctx,
@@ -1319,6 +1338,7 @@ async fn restore_after_health_gate(
         &previous.manifest,
         &previous.manifest_digest,
         previous.instance_name(),
+        Admission::Restore,
     )
     .await
     {

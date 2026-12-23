@@ -118,6 +118,7 @@ pub(crate) async fn runtime_release(
             &content.manifest,
             &content.manifest_digest,
             content.instance_name(),
+            crate::software_compatibility::Admission::Step,
         )
         .await
         .map_err(refused)?;

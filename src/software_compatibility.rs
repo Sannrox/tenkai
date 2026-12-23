@@ -1533,14 +1533,26 @@ pub(crate) async fn require_release(
     Ok(())
 }
 
+/// Why a release is about to be activated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Admission {
+    /// A planned step: its evidence must be current.
+    Step,
+    /// A failed step puts the previous release back. That release was admitted
+    /// with current evidence when it was deployed, so evidence that has expired
+    /// since does not block it. One that contradicts its profile still does.
+    Restore,
+}
+
 pub(crate) async fn require_manifest(
     ctx: &mut crate::client::Ctx,
     environment: &str,
     manifest: &crate::manifest::Manifest,
     digest: &str,
     instance: &str,
+    admission: Admission,
 ) -> Result<()> {
-    let report = report_manifest(ctx, environment, manifest, digest, instance)
+    let mut report = report_manifest(ctx, environment, manifest, digest, instance)
         .await
         .map_err(|_| CompatibilityBlocked {
             report: CompatibilityReport::with_failures(
@@ -1548,6 +1560,13 @@ pub(crate) async fn require_manifest(
                 vec![CompatibilityFailure::PreflightUnavailable],
             ),
         })?;
+    if admission == Admission::Restore
+        && let Some(eval) = &mut report
+    {
+        eval.outcome
+            .failures
+            .retain(|failure| *failure != CompatibilityFailure::StaleEvidence);
+    }
     if let Some(eval) = report
         && !eval.outcome.failures.is_empty()
     {
