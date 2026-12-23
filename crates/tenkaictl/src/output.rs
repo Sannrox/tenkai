@@ -172,6 +172,9 @@ pub(crate) fn print_status_rows(env: &str, rows: &[tenkai::environment::StatusRo
         if let Some(owner) = &r.owner {
             println!("  owner {owner}");
         }
+        if let Some(recall) = &r.recall {
+            println!("  {recall}");
+        }
         if let Some(hold) = &r.dependency_hold {
             let waiting = hold
                 .contracts
