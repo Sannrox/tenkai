@@ -1449,6 +1449,7 @@ mod tests {
             ("RecallView", "failing_max_instances"),
             ("RecallView", "failing_instance_count"),
             ("RecallView", "removal_scope"),
+            ("ReleaseVerificationView", "recall_removal_scope"),
             ("ChannelPromotionEvidence", "failing_max_instances"),
             ("ChannelRecallRuleRequest", "failing_max_instances"),
             ("RecallRangeView", "before"),
