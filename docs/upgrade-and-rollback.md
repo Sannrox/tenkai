@@ -7,7 +7,8 @@ health probe of a new release fails, the previous release is restored
 automatically. Optional SLO gates (#590) can also halt the rollout or restore
 that same previously signed pin after a bake-window breach.
 
-Embedded human `tenkaictl plan` and `tenkaictl plan show <plan-id>` print
+Embedded human `tenkaictl plan`, and `tenkaictl plan show <plan-id>` on
+either target, print
 the approval brief first, then each step's desired-versus-live target
 change (object or file). Secret values appear only as a content digest.
 The recorded diff and the brief are part of the plan digest; apply refuses

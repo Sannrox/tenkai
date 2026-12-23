@@ -21,7 +21,7 @@ const MAX_TEXT_BYTES: usize = crate::ontology::MAX_OPAQUE_IDENTIFIER_BYTES;
 const MAX_FRESHNESS_MS: i64 = 31 * 24 * 60 * 60 * 1_000;
 const MAX_CLOCK_SKEW_MS: i64 = 5 * 60 * 1_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GovernedReference {
     pub kind: String,
@@ -46,7 +46,7 @@ pub struct ProvenanceEnvelope {
     pub signature: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProvenanceProjection {
     pub profile: String,

@@ -5,6 +5,7 @@ use tenkai::command_result::{
     CommandName, CommandOutcome, CommandRefusal, CommandRefusalReason, CommandResultV1,
     RetryGuidance,
 };
+use tenkai::environment::{EnvironmentPlanStepSummary, EnvironmentPlanSummary};
 use tenkai::{plan, reconciler};
 
 use crate::args::{Command, PlanCommand, Target};
@@ -63,55 +64,113 @@ pub(crate) fn print_delivery_freezes(
     }
 }
 
-pub(crate) fn print_plan(stored: &plan::Plan) -> Result<()> {
+pub(crate) fn print_plan(stored: &plan::Plan) {
     println!("plan id: {}", stored.id);
     print_plan_human(stored);
-    Ok(())
 }
 
 pub(crate) fn print_plan_human(stored: &plan::Plan) {
-    if let Some(brief) = &stored.approval_brief {
+    print_plan_review(
+        &stored.environment,
+        stored.approval_brief.as_ref(),
+        &stored.artifact_availability,
+        &stored.config_presets,
+        stored.steps.iter().map(StepLine::from),
+    );
+}
+
+/// [`print_plan`] for a plan read from a server.
+pub(crate) fn print_plan_summary(environment: &str, summary: &EnvironmentPlanSummary) {
+    println!("plan id: {}", summary.id);
+    print_plan_review(
+        environment,
+        summary.approval_brief.as_ref(),
+        &summary.artifact_availability,
+        &summary.config_presets,
+        summary.steps.iter().map(StepLine::from),
+    );
+}
+
+fn print_plan_review<'a>(
+    environment: &str,
+    brief: Option<&plan::ApprovalBrief>,
+    artifacts: &[plan::ArtifactAvailability],
+    presets: &[tenkai::environment::ConfigPresetView],
+    steps: impl ExactSizeIterator<Item = StepLine<'a>>,
+) {
+    if let Some(brief) = brief {
         println!("approval brief:");
-        for line in tenkai::plan::approval_brief_render(brief) {
+        for line in plan::approval_brief_render(brief) {
             println!("  {line}");
         }
     }
-    for line in tenkai::plan::artifact_availability_render(&stored.artifact_availability) {
+    for line in plan::artifact_availability_render(artifacts) {
         println!("{line}");
     }
-    for line in tenkai::plan::render_config_presets(&stored.config_presets) {
+    for line in plan::render_config_presets(presets) {
         println!("{line}");
     }
-    if stored.steps.is_empty() {
-        println!("{} is up to date", stored.environment);
+    if steps.len() == 0 {
+        println!("{environment} is up to date");
     } else {
-        println!("plan for {}:", stored.environment);
-        print_steps(&stored.steps);
+        println!("plan for {environment}:");
+        steps.for_each(print_step);
     }
 }
 
 pub(crate) fn print_steps(steps: &[plan::Step]) {
-    for s in steps {
-        let from = s.from.as_deref().unwrap_or("none");
-        println!(
-            "  {:<9} {:<24} {} -> {}",
-            s.action.to_string(),
-            s.product,
-            from,
-            s.to
-        );
-        for change in &s.target_changes {
-            if change.fields.is_empty() {
-                continue;
-            }
-            for field in &change.fields {
-                let from = field.from.as_deref().unwrap_or("-");
-                let to = field.to.as_deref().unwrap_or("-");
-                println!(
-                    "    {} {} {}: {} -> {}",
-                    change.kind, change.name, field.field, from, to
-                );
-            }
+    steps.iter().map(StepLine::from).for_each(print_step);
+}
+
+/// What a plan step prints, from the stored step or the server's summary.
+struct StepLine<'a> {
+    action: String,
+    product: &'a str,
+    from: Option<&'a str>,
+    to: &'a str,
+    target_changes: &'a [tenkai::spec_drift::TargetChange],
+}
+
+impl<'a> From<&'a plan::Step> for StepLine<'a> {
+    fn from(step: &'a plan::Step) -> Self {
+        Self {
+            action: step.action.to_string(),
+            product: &step.product,
+            from: step.from.as_deref(),
+            to: &step.to,
+            target_changes: &step.target_changes,
+        }
+    }
+}
+
+impl<'a> From<&'a EnvironmentPlanStepSummary> for StepLine<'a> {
+    fn from(step: &'a EnvironmentPlanStepSummary) -> Self {
+        Self {
+            action: step.action.clone(),
+            product: &step.product,
+            from: step.from.as_deref(),
+            to: &step.to,
+            target_changes: &step.target_changes,
+        }
+    }
+}
+
+fn print_step(step: StepLine<'_>) {
+    println!(
+        "  {:<9} {:<24} {} -> {}",
+        step.action,
+        step.product,
+        step.from.unwrap_or("none"),
+        step.to
+    );
+    for change in step.target_changes {
+        for field in &change.fields {
+            let from = field.from.as_deref().unwrap_or("-");
+            let to = field.to.as_deref().unwrap_or("-");
+            println!(
+                "    {} {} {}: {} -> {}",
+                change.kind, change.name, field.field, from, to
+            );
         }
     }
 }

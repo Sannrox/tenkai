@@ -166,6 +166,17 @@ pub(crate) async fn run(
             Ok(())
         }
         Command::Release {
+            command: ReleaseCommand::Inspect { spec },
+        } => {
+            let (product, version) = split_release_spec(&spec)?;
+            let evidence = client
+                .inspect_release(product, version)
+                .await
+                .map_err(|error| name_old_server(error, "release inspect"))?;
+            println!("{}", serde_json::to_string_pretty(&evidence)?);
+            Ok(())
+        }
+        Command::Release {
             command: ReleaseCommand::Labels { command },
         } => {
             match command {
@@ -294,10 +305,17 @@ pub(crate) async fn run(
             Ok(())
         }
         Command::Plan {
-            command: Some(crate::args::PlanCommand::Show { .. }),
+            command: Some(crate::args::PlanCommand::Show { plan_id }),
             ..
         } => {
-            anyhow::bail!("plan show is available with --target embedded")
+            let environment = tenkai::ontology::plan_id_environment(&plan_id)
+                .ok_or_else(|| anyhow::anyhow!("{plan_id:?} is not a plan id"))?;
+            let summary = client
+                .inspect_plan(&plan_id)
+                .await
+                .map_err(|error| name_old_server(error, "plan show"))?;
+            crate::output::print_plan_summary(environment, &summary);
+            Ok(())
         }
         Command::Plan {
             command:
@@ -387,6 +405,16 @@ pub(crate) async fn run(
             Ok(())
         }
         other => crate::remote_delivery::run(client, other, output).await,
+    }
+}
+
+/// Say that the server predates `command` when it has no route for it.
+fn name_old_server(error: anyhow::Error, command: &str) -> anyhow::Error {
+    match error.downcast_ref::<tenkai_http::RemoteFailure>() {
+        Some(failure) if failure.route_missing() => anyhow::anyhow!(
+            "the server is too old for {command} with --target remote; upgrade the server"
+        ),
+        _ => error,
     }
 }
 

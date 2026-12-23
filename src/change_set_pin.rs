@@ -37,7 +37,7 @@ const MEMBER_KINDS: &[&str] = &[
     "runtime",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangeSetMember {
     pub kind: String,
@@ -74,7 +74,7 @@ pub struct ChangeSetPublicationEvidence {
     pub members: Vec<ChangeSetMember>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChangeSetPinProjection {
     pub contract: String,
     pub namespace: String,

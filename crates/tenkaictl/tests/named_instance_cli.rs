@@ -3,14 +3,13 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::process::Command;
 
 use tenkai::environment::EnvironmentInspectReport;
 
 #[allow(dead_code)]
 mod common;
-#[path = "../../tenkai-server/tests/support/mod.rs"]
-mod support;
+#[path = "common/remote.rs"]
+mod remote;
 
 const TOKEN: &str = "named-instance-management-token-0123456789";
 
@@ -84,69 +83,12 @@ const BYPASS: [&str; 3] = [
     "named instance test",
 ];
 
-/// A server on the drill's database and the remote command line for it.
-struct Remote<'a> {
-    cli: &'a common::CliDrill,
-    url: String,
-    _server: support::Spawned,
-}
-
-impl<'a> Remote<'a> {
-    fn start(cli: &'a common::CliDrill) -> Self {
-        let server = support::Spawned::spawn(
-            Command::new(common::workspace_bin("tenkai-server"))
-                .args(["--listen", "127.0.0.1:0", "--no-unix-socket"])
-                .arg("--database")
-                .arg(&cli.db)
-                .env("TENKAI_MANAGEMENT_TOKEN", TOKEN)
-                .env(
-                    "TENKAI_EXECUTOR_GUARD",
-                    common::workspace_bin("tenkai-executor-guard"),
-                ),
-        );
-        let address = server
-            .stdout_line(|line| line.starts_with("tenkai-server listening on "))
-            .and_then(|line| line.split_whitespace().nth(3).map(str::to_owned))
-            .expect("server reports its address");
-        server.ready();
-        Self {
-            cli,
-            url: format!("http://{address}"),
-            _server: server,
-        }
-    }
-
-    fn output(&self, args: &[&str]) -> (bool, String) {
-        // Each fenced change advances the generation; read it from the
-        // database the server shares with the embedded target.
-        let generation = inspect(self.cli).lease.generation.unwrap_or(0).to_string();
-        let output = Command::new(common::workspace_bin("tenkaictl"))
-            .args(["--target", "remote", "--server-url", &self.url])
-            .args(args)
-            .args(["--generation", &generation])
-            .env("TENKAI_MANAGEMENT_TOKEN", TOKEN)
-            .env(
-                "TENKAI_SYSTEM_CLIENT_CONFIG",
-                self.cli.root.join("no-system-client.toml"),
-            )
-            .env("XDG_CONFIG_HOME", self.cli.root.join("config"))
-            .output()
-            .unwrap();
-        let text = [output.stdout, output.stderr].concat();
-        (output.status.success(), String::from_utf8(text).unwrap())
-    }
-
-    fn ok(&self, args: &[&str]) -> String {
-        let (success, text) = self.output(args);
-        assert!(success, "{args:?}\n{text}");
-        text
-    }
-
-    fn fail(&self, args: &[&str]) -> String {
-        let (success, text) = self.output(args);
-        assert!(!success, "{args:?}\n{text}");
-        text
-    }
+/// `args` with the current generation: each fenced change advances it, so
+/// read it from the database both targets share.
+fn fenced(cli: &common::CliDrill, args: &[&str]) -> Vec<String> {
+    let generation = inspect(cli).lease.generation.unwrap_or(0).to_string();
+    let args = [args, &["--generation", &generation]].concat();
+    args.into_iter().map(str::to_owned).collect()
 }
 
 #[test]
@@ -184,14 +126,20 @@ fn embedded_adopt_and_reconcile_address_a_named_instance() {
 #[test]
 fn remote_adopt_and_reconcile_address_a_named_instance() {
     let cli = drill("tenkai-named-instance-remote");
-    let remote = Remote::start(&cli);
+    let remote = remote::Remote::start(&cli, TOKEN);
 
-    assert_ambiguous(&remote.fail(&["adopt", "local", "web@1.0.0"]));
-    let planned = remote.ok(&["adopt", "local", "web@1.0.0", "--instance", "web-b"]);
+    assert_ambiguous(&remote.fail(&fenced(&cli, &["adopt", "local", "web@1.0.0"])));
+    let planned = remote.ok(&fenced(
+        &cli,
+        &["adopt", "local", "web@1.0.0", "--instance", "web-b"],
+    ));
 
     let reconcile = ["env", "reconcile", "local", "web", "--deployed", "1.0.0"];
-    assert_ambiguous(&remote.fail(&reconcile));
-    remote.ok(&[&reconcile[..], &["--instance", "web-a"]].concat());
+    assert_ambiguous(&remote.fail(&fenced(&cli, &reconcile)));
+    remote.ok(&fenced(
+        &cli,
+        &[&reconcile[..], &["--instance", "web-a"]].concat(),
+    ));
     assert_eq!(deployed(&cli), recorded(&["web-a"]));
 
     drop(remote);

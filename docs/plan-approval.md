@@ -44,8 +44,8 @@ brief cannot cover a plan whose brief changed.
 ## Approval brief
 
 Every plan carries a bounded brief computed at planning. Embedded human
-`tenkaictl plan` and `tenkaictl plan show <plan-id>` print it before step
-detail. Environment inspect (the versioned API) returns it on
+`tenkaictl plan`, and `tenkaictl plan show <plan-id>` on either target, print
+it before step detail. Environment inspect (the versioned API) returns it on
 `latest_plan.approval_brief`. json-v1 `plan` stays resource ids and counts.
 The brief names the proposer and actor chain, blast radius
 (environment, instances, product criticality, whether a restore pin exists),
