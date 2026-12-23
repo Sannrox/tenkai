@@ -368,13 +368,25 @@ async fn reconcile_held(
             {
                 bail!("{env} has no deployment of {product} to clear")
             }
-            _ => (product, product),
+            _ => {
+                if let Some(version) = deployed
+                    && ctx.get(&release_id(product, version)).await?.is_none()
+                {
+                    bail!(
+                        "{env} has no instance {product}, and release {product}@{version} is not published"
+                    );
+                }
+                (product, product)
+            }
         },
     };
     let was_unknown = object
         .properties
         .get(&format!("deployment_health.{instance}"))
         .is_some_and(|health| health == "unknown");
+    let was_deployed = object
+        .properties
+        .contains_key(&format!("deployed.{instance}"));
     let unknown_origin = (
         object
             .properties
@@ -462,7 +474,11 @@ async fn reconcile_held(
             format!("recorded {product}@{version} as deployed for instance {instance} in {env}")
         }
         Some(version) => format!("recorded {product}@{version} as deployed in {env}"),
-        None => format!("cleared unknown deployment state for {instance} in {env}"),
+        None if was_unknown => {
+            format!("cleared unknown deployment state for {instance} in {env}")
+        }
+        None if was_deployed => format!("cleared recorded deployment of {instance} in {env}"),
+        None => format!("no deployment state of {instance} in {env} to clear"),
     };
     Ok(message)
 }

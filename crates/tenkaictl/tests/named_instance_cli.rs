@@ -114,12 +114,20 @@ fn embedded_adopt_and_reconcile_address_a_named_instance() {
     assert!(unknown.contains("no instance web-c"), "{unknown}");
     let mistyped = cli.fail(&reconcile(&["web-c"]));
     assert!(mistyped.contains("no deployment of web-c"), "{mistyped}");
+    let mistyped = cli.fail(&reconcile(&["web-c", "--deployed", "1.0.0"]));
+    assert!(mistyped.contains("no instance web-c"), "{mistyped}");
     let other = cli.fail(&reconcile(&["api", "--instance", "web-a"]));
     assert!(other.contains("an instance of web, not api"), "{other}");
     cli.ok(&reconcile(&["web", "--instance", "web-a"]));
     assert_eq!(deployed(&cli), recorded(&["api", "web-b"]));
     cli.ok(&reconcile(&["web-a", "--deployed", "1.0.0"]));
-    cli.ok(&reconcile(&["api"]));
+    let cleared = cli.ok(&reconcile(&["api"]));
+    assert!(
+        cleared.contains("cleared recorded deployment of api"),
+        "{cleared}"
+    );
+    let nothing = cli.ok(&reconcile(&["api"]));
+    assert!(nothing.contains("to clear"), "{nothing}");
     assert_eq!(deployed(&cli), recorded(&["web-a", "web-b"]));
 }
 
