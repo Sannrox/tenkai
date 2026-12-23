@@ -253,11 +253,12 @@ pub(crate) async fn run(
         Command::Adopt {
             env,
             release,
+            instance,
             bypass,
             emergency_reason,
             generation: _,
         } => {
-            let step = plan::adopt_step(ctx, &env, &release).await?;
+            let step = plan::adopt_step(ctx, &env, &release, instance.as_deref()).await?;
             store_and_maybe_apply(
                 ctx,
                 SameVersionCommand {

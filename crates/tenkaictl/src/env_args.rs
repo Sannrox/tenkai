@@ -117,6 +117,10 @@ pub(crate) enum EnvCommand {
     Reconcile {
         env: String,
         product: String,
+        /// Named instance; required when the product has more than one.
+        #[arg(long)]
+        instance: Option<String>,
+        /// The version verified on the target.
         #[arg(long)]
         deployed: Option<String>,
         /// Current fencing generation; required with --target remote.

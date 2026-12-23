@@ -498,6 +498,9 @@ pub(crate) enum Command {
         env: String,
         /// Catalog pin as `product@version`.
         release: String,
+        /// Named instance; required when the product has more than one.
+        #[arg(long)]
+        instance: Option<String>,
         #[command(flatten)]
         bypass: DevelopmentBypassFlags,
         #[arg(long)]

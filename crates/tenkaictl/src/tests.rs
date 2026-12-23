@@ -1469,6 +1469,8 @@ fn parses_env_reconcile_generation() {
         "reconcile",
         "prod",
         "api",
+        "--instance",
+        "api-b",
         "--deployed",
         "1.2.0",
         "--generation",
@@ -1481,10 +1483,11 @@ fn parses_env_reconcile_generation() {
             command: EnvCommand::Reconcile {
                 ref env,
                 ref product,
+                ref instance,
                 ref deployed,
                 generation: Some(7),
             }
-        } if env == "prod" && product == "api" && deployed.as_deref() == Some("1.2.0")
+        } if env == "prod" && product == "api" && instance.as_deref() == Some("api-b") && deployed.as_deref() == Some("1.2.0")
     ));
 }
 

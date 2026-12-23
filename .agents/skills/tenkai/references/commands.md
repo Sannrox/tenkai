@@ -67,7 +67,8 @@ To put an already-running deployment under Tenkai without a redeploy:
    it to the channel.
 2. `env subscribe <env> <product>=<channel>`.
 3. `env reconcile <env> <product> --deployed <version>` records the verified
-   running version.
+   running version. Add `--instance <name>` when the product has more than
+   one instance in the environment.
 4. `plan --env <env>` must report the environment up to date. Any step means
    the release does not match what runs; fix the release, not the target.
 
