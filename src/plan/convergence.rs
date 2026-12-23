@@ -46,6 +46,33 @@ fn refuse_second_one_instance(
     Ok(())
 }
 
+/// Refusal to plan `instance` while its deployment state is unknown. Rollback
+/// is a way out only when a previous version is recorded.
+fn unknown_deployment(
+    env_obj: &crate::pb::record::Object,
+    env: &str,
+    instance: &str,
+) -> anyhow::Error {
+    let property = |key: &str| {
+        env_obj
+            .properties
+            .get(&format!("{key}.{instance}"))
+            .filter(|value| !value.is_empty())
+    };
+    let detail = property("deployment_error").map_or(
+        "deployment state requires manual reconciliation",
+        String::as_str,
+    );
+    let next = if property("deployed_prev").is_some() {
+        "reconcile it or use rollback"
+    } else {
+        "reconcile it"
+    };
+    anyhow::anyhow!(
+        "deployment state for {instance} in {env} is unknown: {detail}; {next} before creating a new plan"
+    )
+}
+
 /// Two products that declare one component cannot both be deployed, so a plan
 /// that installs both would stop halfway. Instances of one product share
 /// theirs. Admission compares a release with the deployed ones only.
@@ -1144,14 +1171,7 @@ async fn compute_snapshot_with_policy(
                 .get(&format!("deployment_health.{instance}"))
                 .is_some_and(|health| health == "unknown")
         {
-            let detail = env_obj
-                .properties
-                .get(&format!("deployment_error.{instance}"))
-                .map(String::as_str)
-                .unwrap_or("deployment state requires manual reconciliation");
-            bail!(
-                "deployment state for {instance} in {env} is unknown: {detail}; reconcile it or use rollback before creating a new plan"
-            );
+            return Err(unknown_deployment(&env_obj, env, &instance));
         }
         if policy.observe_live && failed_target_is_held(&env_obj.properties, &instance, &release) {
             held_model |= selected.kind == crate::manifest::ProductKind::ModelRuntime;
@@ -3616,14 +3636,7 @@ pub(super) async fn stop_step(
         .get(&format!("deployment_health.{instance}"))
         .is_some_and(|health| health == "unknown")
     {
-        let detail = env_obj
-            .properties
-            .get(&format!("deployment_error.{instance}"))
-            .map(String::as_str)
-            .unwrap_or("deployment state requires manual reconciliation");
-        bail!(
-            "deployment state for {instance} in {env} is unknown: {detail}; reconcile it or use rollback before creating a new plan"
-        );
+        return Err(unknown_deployment(&env_obj, env, instance));
     }
     pin_same_version_step(
         ctx,
@@ -6833,13 +6846,24 @@ install = "true"
             "restore needs manual recovery".into(),
         );
         ctx.put(environment).await.unwrap();
-        assert!(
-            create_for_reconcile(&mut ctx, "local")
+        // Rollback is named only when there is a version to roll back to.
+        for (previous, next) in [
+            ("", "; reconcile it before"),
+            ("1.0.0", "; reconcile it or use rollback before"),
+        ] {
+            let mut environment = crate::environment::environment(&mut ctx, "local")
+                .await
+                .unwrap();
+            environment
+                .properties
+                .insert("deployed_prev.api".into(), previous.into());
+            ctx.put(environment).await.unwrap();
+            let refused = create_for_reconcile(&mut ctx, "local")
                 .await
                 .unwrap_err()
-                .to_string()
-                .contains("unknown")
-        );
+                .to_string();
+            assert!(refused.contains(next), "{refused}");
+        }
         assert_eq!(
             crate::environment::status(&mut ctx, "local").await.unwrap()[0]
                 .error
