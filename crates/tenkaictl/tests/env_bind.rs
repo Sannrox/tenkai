@@ -128,11 +128,9 @@ fn run_sequence(drill: &BindDrill) {
         .ok(&["env", "reconcile", "local", "db-b", "--deployed", "1.0.0"]);
 
     let unbound = drill.cli.fail(&["plan", "--env", "local"]);
-    assert!(unbound.contains("AmbiguousContract"), "{unbound}");
-    assert!(
-        unbound.contains(r#"candidates: ["db-a", "db-b"]"#),
-        "{unbound}"
-    );
+    let refusal = "software compatibility blocked for app@1.0.0: \
+                   contract database has more than one provider (db-a, db-b)";
+    assert!(unbound.contains(refusal), "{unbound}");
 
     let deps = drill.cli.ok(&["env", "dependencies", "local"]);
     assert!(
@@ -168,7 +166,7 @@ fn run_sequence(drill: &BindDrill) {
         "{unbound_ok}"
     );
     let ambiguous = drill.cli.fail(&["plan", "--env", "local"]);
-    assert!(ambiguous.contains("AmbiguousContract"), "{ambiguous}");
+    assert!(ambiguous.contains(refusal), "{ambiguous}");
     drill
         .cli
         .ok(&["env", "bind", "local", "app", "database=db-a"]);

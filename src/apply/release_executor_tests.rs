@@ -479,7 +479,9 @@ async fn a_failed_upgrade_restores_over_expired_but_not_contradicting_evidence()
                 "{outcomes:?}"
             );
             assert!(
-                outcomes[0].detail.contains("UnsupportedSchema"),
+                outcomes[0]
+                    .detail
+                    .contains("the schema version is not observed or outside"),
                 "{outcomes:?}"
             );
             assert!(

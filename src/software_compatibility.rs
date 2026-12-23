@@ -170,6 +170,9 @@ pub enum CompatibilityFailure {
     PreflightUnavailable,
     AmbiguousComponent {
         component: String,
+        /// The products that declare it. Empty in reports from older servers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        products: Vec<String>,
     },
     ReleaseBinding,
     EnvironmentBinding,
@@ -202,6 +205,98 @@ pub enum CompatibilityFailure {
     },
     UnsupportedSchema,
     MigrationState,
+}
+
+impl std::fmt::Display for ComponentField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Pin => "pin",
+            Self::Provides => "provides",
+            Self::Requires => "requires",
+        })
+    }
+}
+
+/// The failure as an operator reads it in a refusal.
+impl std::fmt::Display for CompatibilityFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        /// ` (a, b)`, or nothing when a report does not name them.
+        fn named<T: ToString>(items: &[T]) -> String {
+            if items.is_empty() {
+                return String::new();
+            }
+            let items: Vec<_> = items.iter().map(T::to_string).collect();
+            format!(" ({})", items.join(", "))
+        }
+        match self {
+            Self::MissingEvidence => {
+                f.write_str("no compatibility observation is recorded for this release")
+            }
+            Self::InvalidEvidence => f.write_str("the compatibility observation is invalid"),
+            Self::AmbiguousEvidence => {
+                f.write_str("two compatibility observations share the newest time")
+            }
+            Self::PreflightUnavailable => {
+                f.write_str("the compatibility check could not be completed")
+            }
+            Self::AmbiguousComponent {
+                component,
+                products,
+            } => write!(
+                f,
+                "component {component} is declared by more than one product{}",
+                named(products)
+            ),
+            Self::ReleaseBinding => {
+                f.write_str("the compatibility observation is for another release")
+            }
+            Self::EnvironmentBinding => {
+                f.write_str("the compatibility observation is for another environment")
+            }
+            Self::StaleEvidence => {
+                f.write_str("the compatibility observation is expired or dated in the future")
+            }
+            Self::MissingComponent { component } => write!(
+                f,
+                "the compatibility observation does not list component {component}"
+            ),
+            Self::ComponentChanged { component, fields } => write!(
+                f,
+                "the observed component {component} differs from the signed manifest{}",
+                named(fields)
+            ),
+            Self::MissingCapability { capability } => {
+                write!(f, "capability {capability} is not observed")
+            }
+            Self::UnsatisfiedFact { fact } => {
+                write!(
+                    f,
+                    "environment fact {fact} does not have the required value"
+                )
+            }
+            Self::MissingContract { contract } => {
+                write!(f, "required contract {contract} has no provider")
+            }
+            Self::AmbiguousContract {
+                contract,
+                candidates,
+            } => write!(
+                f,
+                "contract {contract} has more than one provider{}",
+                named(candidates)
+            ),
+            Self::IncompatibleContract { contract } => write!(
+                f,
+                "no provided version of contract {contract} meets the requirement"
+            ),
+            Self::UnsupportedSchema => {
+                f.write_str("the schema version is not observed or outside the supported range")
+            }
+            Self::MigrationState => {
+                f.write_str("the observed migration state is not the required one")
+            }
+        }
+    }
 }
 
 /// Public reports contain requirement identifiers, never observed facts or payloads.
@@ -1018,11 +1113,31 @@ pub(crate) fn contract_satisfies(
     true
 }
 
+fn describe(failures: &[CompatibilityFailure]) -> String {
+    let failures: Vec<_> = failures.iter().map(ToString::to_string).collect();
+    failures.join("; ")
+}
+
 /// Refusal retains the structured report across application error boundaries.
 #[derive(Debug, thiserror::Error)]
-#[error("software compatibility blocked: {report:?}")]
+#[error("software compatibility blocked for {release}: {}", describe(&.report.failures))]
 pub struct CompatibilityBlocked {
+    /// The refused release, as `product@version`.
+    pub release: String,
     pub report: CompatibilityReport,
+}
+
+impl CompatibilityBlocked {
+    /// `release` is a release id or `product@version`.
+    pub(crate) fn new(release: &str, report: impl Into<CompatibilityReport>) -> Self {
+        Self {
+            release: release
+                .strip_prefix("tenkai:release:")
+                .unwrap_or(release)
+                .to_string(),
+            report: report.into(),
+        }
+    }
 }
 
 /// Candidate-required contracts that are unmet and the only failures on `outcome`.
@@ -1529,6 +1644,7 @@ pub(crate) async fn report_manifest(
             if *owner != installed_manifest.product.name {
                 ambiguous.push(CompatibilityFailure::AmbiguousComponent {
                     component: name.clone(),
+                    products: vec![owner.clone(), installed_manifest.product.name.clone()],
                 });
             }
         }
@@ -1615,10 +1731,7 @@ pub(crate) async fn require_release(
     if let Some(eval) = report_eval(ctx, environment, release, instance).await?
         && !eval.outcome.failures.is_empty()
     {
-        return Err(CompatibilityBlocked {
-            report: eval.into(),
-        }
-        .into());
+        return Err(CompatibilityBlocked::new(release, eval).into());
     }
     Ok(())
 }
@@ -1642,13 +1755,17 @@ pub(crate) async fn require_manifest(
     instance: &str,
     admission: Admission,
 ) -> Result<()> {
+    let release = format!("{}@{}", manifest.product.name, manifest.product.version);
     let mut report = report_manifest(ctx, environment, manifest, digest, instance)
         .await
-        .map_err(|_| CompatibilityBlocked {
-            report: CompatibilityReport::with_failures(
-                digest,
-                vec![CompatibilityFailure::PreflightUnavailable],
-            ),
+        .map_err(|_| {
+            CompatibilityBlocked::new(
+                &release,
+                CompatibilityReport::with_failures(
+                    digest,
+                    vec![CompatibilityFailure::PreflightUnavailable],
+                ),
+            )
         })?;
     if admission == Admission::Restore
         && let Some(eval) = &mut report
@@ -1660,10 +1777,7 @@ pub(crate) async fn require_manifest(
     if let Some(eval) = report
         && !eval.outcome.failures.is_empty()
     {
-        return Err(CompatibilityBlocked {
-            report: eval.into(),
-        }
-        .into());
+        return Err(CompatibilityBlocked::new(&release, eval).into());
     }
     Ok(())
 }
@@ -3432,7 +3546,8 @@ mod tests {
         assert_eq!(
             other.failures,
             [CompatibilityFailure::AmbiguousComponent {
-                component: "web".into()
+                component: "web".into(),
+                products: vec!["compat-other".into(), "compat-db".into()],
             }]
         );
         drop(ctx);

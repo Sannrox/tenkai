@@ -79,7 +79,10 @@ fn embedded_record_derives_an_observation_planning_accepts() {
     let cli = drill("tenkai-compatibility-record");
     let plan = ["plan", "--env", "local"];
     let missing = cli.fail(&plan);
-    assert!(missing.contains("MissingEvidence"), "{missing}");
+    assert!(
+        missing.contains("no compatibility observation is recorded"),
+        "{missing}"
+    );
 
     let unstated = cli.fail(&record("web@1.0.0", &OBSERVED[..4]));
     assert!(unstated.contains("--schema-version"), "{unstated}");
@@ -124,7 +127,7 @@ fn embedded_record_derives_an_observation_planning_accepts() {
     cli.ok(&written);
     let refused = cli.fail(&plan);
     assert!(
-        refused.contains(r#"ComponentChanged { component: "web", fields: [Requires] }"#),
+        refused.contains("component web differs from the signed manifest (requires)"),
         "{refused}"
     );
 }

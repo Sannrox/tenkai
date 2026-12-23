@@ -171,6 +171,7 @@ is allowed and re-renders. A required contract that had
 no matching deployed provider before the plan stays on observation rules. Reused component identities across
 products are refused at planning, whether the other product is deployed or part
 of the same plan; instances of one `instances = "many"` product share theirs.
+The refusal names the component and both products.
 A binding change re-renders the dependent as a same-version remediation and is
 part of plan content identity.
 
