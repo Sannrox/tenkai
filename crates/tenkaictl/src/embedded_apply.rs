@@ -217,58 +217,7 @@ pub(crate) async fn run(
                 Some(&env),
                 &tenkai::delivery_hold::visible_freezes(ctx, &env, tenkai::now_millis()).await?,
             );
-            if rows.is_empty() {
-                println!("{env} has no channel subscriptions");
-                return Ok(());
-            }
-            println!(
-                "{:<24} {:<10} {:<12} {:<12} state",
-                "product", "channel", "deployed", "head"
-            );
-            for r in rows {
-                let deployed = r.deployed.clone().unwrap_or_else(|| "-".into());
-                let state = plan::status_state(&r);
-                println!(
-                    "{:<24} {:<10} {:<12} {:<12} {state}",
-                    r.product, r.channel, deployed, r.head
-                );
-                if let Some(owner) = &r.owner {
-                    println!("  owner {owner}");
-                }
-                if let Some(hold) = &r.dependency_hold {
-                    let waiting = hold
-                        .contracts
-                        .iter()
-                        .map(|c| format!("{} >= {}", c.contract, c.minimum))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    println!("  waiting on {waiting}");
-                }
-                if let Some(hold) = &r.delivery_hold {
-                    println!(
-                        "  channel hold at {} by {}: {}",
-                        hold.held_at, hold.actor, hold.reason
-                    );
-                }
-                if let Some(drift) = &r.spec_drift {
-                    crate::output::print_spec_drift(drift);
-                }
-                for line in crate::output::health_check_lines(&r.health_checks) {
-                    println!("{line}");
-                }
-                if let Some(line) = r
-                    .certificate
-                    .as_ref()
-                    .and_then(crate::output::certificate_line)
-                {
-                    println!("{line}");
-                }
-                if matches!(r.health.as_deref(), Some("unknown") | Some("unhealthy"))
-                    && let Some(error) = r.error.as_deref()
-                {
-                    println!("  recovery required: {error}");
-                }
-            }
+            crate::output::print_status_rows(&env, &rows);
         }
         Command::Recovery { command } => match command {
             RecoveryCommand::Export { env, plan, out } => {
@@ -332,7 +281,12 @@ pub(crate) async fn run_plan(
         failed |= !status.is_success();
         println!(
             "{}",
-            step_line(status, &o.step.product, &o.step.to, &o.detail)
+            step_line(
+                status,
+                &crate::output::instance_label(&o.step.product, &o.step.instance),
+                &o.step.to,
+                &o.detail
+            )
         );
     }
     if failed {
@@ -366,14 +320,14 @@ pub(crate) async fn run_plan(
 /// applies (#1076).
 pub(crate) fn step_line(
     status: apply::StepOutcomeStatus,
-    product: &str,
+    label: &str,
     to_version: &str,
     detail: &str,
 ) -> String {
     match status {
-        apply::StepOutcomeStatus::Succeeded => format!("  ok        {product:<24} {to_version}"),
-        apply::StepOutcomeStatus::Blocked => format!("  BLOCKED   {product:<24} {detail}"),
-        apply::StepOutcomeStatus::RolledBack => format!("  ROLLBACK  {product:<24} {detail}"),
-        apply::StepOutcomeStatus::Failed => format!("  FAILED    {product:<24} {detail}"),
+        apply::StepOutcomeStatus::Succeeded => format!("  ok        {label:<24} {to_version}"),
+        apply::StepOutcomeStatus::Blocked => format!("  BLOCKED   {label:<24} {detail}"),
+        apply::StepOutcomeStatus::RolledBack => format!("  ROLLBACK  {label:<24} {detail}"),
+        apply::StepOutcomeStatus::Failed => format!("  FAILED    {label:<24} {detail}"),
     }
 }
