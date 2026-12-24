@@ -30,7 +30,7 @@ use crate::storage::ProviderEventRecord;
 pub const SMTP_SINKS_ENV: &str = "TENKAI_SMTP_SINKS";
 /// Each sink has its own outbox kind, `operational_digest:<id>`.
 pub const DIGEST_KIND_PREFIX: &str = "operational_digest:";
-const DIGEST_SCHEMA: &str = "tenkai.operational_digest_line.v1";
+pub(crate) const DIGEST_SCHEMA: &str = "tenkai.operational_digest_line.v1";
 const DEFAULT_WINDOW_SECONDS: u64 = 900;
 const MIN_WINDOW_SECONDS: u64 = 60;
 /// A failed digest is tried again after this long.
@@ -181,7 +181,7 @@ pub(crate) fn installed() -> &'static [SmtpSink] {
 
 /// One digest line, as the outbox holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DigestLine {
+pub(crate) struct DigestLine {
     schema: String,
     sink: String,
     /// `smtp:<sink>`, so delivery status lists the line like a webhook.

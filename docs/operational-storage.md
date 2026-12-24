@@ -133,6 +133,18 @@ explicit store or reconcile error; it does not skip persistence or report
 Current. `/readyz` itself remains a bounded health read and does not scan
 plan history. Single-id `load` still decodes after `get` returns.
 
+### Stored evidence formats
+
+An upgrade must read every JSON document an earlier release stored.
+`tests/fixtures/stored_documents/` holds one document a release wrote for each
+stored schema identifier, and `src/stored_documents.rs` reads each with the
+current code in `cargo test`, checking the signature where there is one. A
+failure names the identifier. Restore the format or add a new version beside
+it; never edit a committed document. A new stored identifier adds its row and
+a document from the first release that writes it. Records in
+`proto/tenkai/record.proto` have the same check in
+`crates/tenkai-wire/tests/record_compat.rs`.
+
 ### Embedded object property index
 
 Embedded planning reads typed `plans` rows (schema version **12**) and a

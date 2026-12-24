@@ -410,7 +410,7 @@ Rows beyond `## Testing Guidelines`:
 | public or multi-component behavior | affected integration test plus the normal suite |
 | CLI or apply flow | focused command/parser tests plus deterministic local behavior |
 | protocol (`proto/`) | generated build, client/example coverage, stored-record compatibility (`crates/tenkai-wire/tests/record_compat.rs`) |
-| ontology or state | fresh and upgrade behavior; graph and runtime-state compatibility |
+| ontology or state | fresh and upgrade behavior; graph and runtime-state compatibility; stored JSON documents (`src/stored_documents.rs`) |
 | configuration or manifest | parsing/default tests, examples, operator documentation |
 | external integration (gate provider, webhook, notification) | deterministic CLI or local integration checks; live service tests only with intentional prerequisites |
 | packaging, features, or binaries | `cargo build --workspace --all-targets --locked` |

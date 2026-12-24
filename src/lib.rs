@@ -323,6 +323,8 @@ pub mod spec_drift;
 pub mod spoke_standby;
 pub mod staged_artifact;
 pub mod storage;
+#[cfg(test)]
+mod stored_documents;
 pub mod support_bundle;
 pub mod telemetry;
 pub mod tenant_environment;

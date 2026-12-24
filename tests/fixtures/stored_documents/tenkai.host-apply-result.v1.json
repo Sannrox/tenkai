@@ -1,0 +1,1 @@
+{"schema":"tenkai.host-apply-result.v1","instance":"apply-0","environment":"production","product":"os","action":"stage","release_digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","outcome":"succeeded","exit_status":0,"detail":"","generation":3,"started_at":1699999990000,"finished_at":1699999995000}

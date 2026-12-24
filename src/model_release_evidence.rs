@@ -329,7 +329,7 @@ fn sign_evaluation(evidence: &mut ModelEvaluationEvidence, signing_key: &Signing
     Ok(())
 }
 
-fn verify_evaluation_signature(
+pub(crate) fn verify_evaluation_signature(
     evidence: &ModelEvaluationEvidence,
     roots: &TrustRoots,
 ) -> Result<()> {
@@ -1104,7 +1104,7 @@ fn canary_label(canary: RuntimeCanary) -> &'static str {
     }
 }
 
-fn canonical_runtime_evidence_bytes(evidence: &ModelRuntimeEvidence) -> Result<Vec<u8>> {
+pub(crate) fn canonical_runtime_evidence_bytes(evidence: &ModelRuntimeEvidence) -> Result<Vec<u8>> {
     let mut bytes = RUNTIME_EVIDENCE_DOMAIN.to_vec();
     for value in [
         evidence.schema.as_bytes(),

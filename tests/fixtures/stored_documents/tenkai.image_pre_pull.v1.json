@@ -1,0 +1,1 @@
+{"schema":"tenkai.image_pre_pull.v1","plan_id":"tenkai:plan:1","environment":"production","status":"failed","images":[{"image":"registry.example.test/ledger@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ok":false,"detail":"registry unreachable"}],"updated_at_ms":1700000000000}

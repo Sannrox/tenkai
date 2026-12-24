@@ -37,7 +37,7 @@ use crate::storage::{OperationalStore, ProviderEventPosition, ProviderEventRecor
 
 pub const OPERATIONAL_WEBHOOK_KIND: &str = "operational_webhook";
 pub const OPERATIONAL_EVENT_SCHEMA: &str = "tenkai.operational_event.v1";
-const ENVELOPE_SCHEMA: &str = "tenkai.operational_event.envelope.v1";
+pub(crate) const ENVELOPE_SCHEMA: &str = "tenkai.operational_event.envelope.v1";
 pub const HOST_WEBHOOKS_ENV: &str = "TENKAI_HOST_WEBHOOKS";
 /// Outbox scope of host events; not a valid environment name.
 pub const HOST_SCOPE: &str = "_host";
@@ -61,7 +61,7 @@ pub struct OperationalPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Envelope {
+pub(crate) struct Envelope {
     schema: String,
     url: String,
     secret_env: String,
