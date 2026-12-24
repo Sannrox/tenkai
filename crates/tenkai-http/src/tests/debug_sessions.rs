@@ -552,16 +552,28 @@ async fn a_close_reported_after_the_bound_records_the_session_expired() {
         "POST",
         "/v1/debug-sessions",
         &human,
-        Some(open("stage", Some(200))),
+        Some(open("stage", None)),
     )
     .await;
     assert_eq!(code, StatusCode::CREATED, "{opened}");
     let id = opened["id"].as_str().unwrap();
     let (_, work) = runtime(&app, "GET", WORK, "first", true, None).await;
     assert_eq!(work["debug_sessions"][0]["id"], id, "{work}");
-    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    // Move the session into the past instead of waiting for a short bound,
+    // which a slow machine could pass before the runtime picks it up.
+    let mut ctx = tenkai_sqlite::embedded_ctx(fixture.root.join("tenkai.db")).unwrap();
+    let mut session = tenkai::debug_session::load(&mut ctx, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let now = tenkai::now_millis();
+    session.opened_at = now - 2_000;
+    session.not_after = now - 1_000;
+    tenkai::debug_session::save(&mut ctx, &session)
+        .await
+        .unwrap();
     let close = format!("/v1/runtime/environments/stage/debug-sessions/{id}/close");
-    let report = serde_json::json!({"closed_at": opened["not_after"]});
+    let report = serde_json::json!({"closed_at": session.not_after});
     let (code, body) = runtime(&app, "POST", &close, "first", true, Some(report)).await;
     assert_eq!(code, StatusCode::OK, "{body}");
     let (_, expired) = call(
@@ -573,9 +585,9 @@ async fn a_close_reported_after_the_bound_records_the_session_expired() {
     )
     .await;
     assert_eq!(expired["state"], "expired", "{expired}");
-    assert_eq!(expired["closed_at"], opened["not_after"]);
+    assert_eq!(expired["closed_at"], session.not_after);
     // The runtime's own close time, not when the report arrived.
-    assert_eq!(expired["runtime"]["closed_at"], opened["not_after"]);
+    assert_eq!(expired["runtime"]["closed_at"], session.not_after);
     assert_eq!(audited(&store, "debug_session.runtime_close.completed"), 1);
 }
 
