@@ -26,10 +26,6 @@ pub(super) async fn admit(
             .map_err(|message| anyhow::anyhow!(message))?;
     }
     let digest = manifest::digest(&loaded.raw);
-    crate::oci_artifact::verify_publication(
-        &loaded.manifest.artifacts,
-        options.artifact_registry.as_deref(),
-    )?;
     let file_digest =
         manifest::artifact_digest(&loaded.workdir, &loaded.manifest.immutable_inputs())?;
     let artifact_digest = manifest::identity_digest(
@@ -60,6 +56,15 @@ pub(super) async fn admit(
     };
     let rid = release_id(&name, &version);
     let preexisting_release = ctx.get(&rid).await?;
+    // A release the catalog already holds was verified when it was admitted,
+    // and the store may have been pruned since (#1708). Changed content is
+    // refused below as immutable.
+    if preexisting_release.is_none() {
+        crate::oci_artifact::verify_publication(
+            &loaded.manifest.artifacts,
+            options.artifact_registry.as_deref(),
+        )?;
+    }
     validate_provenance_admission(
         &provenance,
         preexisting_release.is_some(),

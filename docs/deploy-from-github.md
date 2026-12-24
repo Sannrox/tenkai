@@ -66,7 +66,8 @@ to a Tenkai release tag or full commit SHA, and install a `tenkaictl` of the
 same release.
 
 Re-running the same job is safe: the same version with the same signed
-manifest is a no-op, and promoting it again changes nothing. A changed
+manifest is a no-op, even after its artifacts were pruned from the artifact
+store, and promoting it again changes nothing. A changed
 manifest for the same version fails the step; bump `product.version`. Signing stays fail-closed; do
 not pass `--allow-unsigned-development`.
 
