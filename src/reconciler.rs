@@ -65,6 +65,11 @@ pub enum EnvironmentStatus {
     AwaitingApproval {
         plan_id: String,
         steps: usize,
+        /// Why an automatic approval policy did not approve the plan (#1688).
+        /// Omitted when the environment has no automatic policy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(transform = crate::schema_contract::omitted_when_none)]
+        reason: Option<String>,
     },
     Held {
         plan_id: String,
@@ -1122,7 +1127,7 @@ mod tests {
         assert!(
             matches!(
                 &report.environments[0].status,
-                EnvironmentStatus::AwaitingApproval { plan_id, steps }
+                EnvironmentStatus::AwaitingApproval { plan_id, steps, .. }
                     if plan_id == &work.id && *steps == 1
             ),
             "{:?}",
@@ -1182,7 +1187,7 @@ mod tests {
         assert!(
             matches!(
                 &report.environments[0].status,
-                EnvironmentStatus::AwaitingApproval { plan_id, steps }
+                EnvironmentStatus::AwaitingApproval { plan_id, steps, .. }
                     if plan_id == &work.id && *steps == 1
             ),
             "{:?}",
@@ -1956,7 +1961,7 @@ mod tests {
         assert!(
             matches!(
                 &report.environments[0].status,
-                EnvironmentStatus::AwaitingApproval { plan_id, steps }
+                EnvironmentStatus::AwaitingApproval { plan_id, steps, .. }
                     if plan_id == &work.id && *steps == 1
             ),
             "{:?}",

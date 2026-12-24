@@ -351,6 +351,11 @@ declaring `has_migration` (unless the policy
 flags are signed with the release; they are not extra `[[require_human]]` matchers. A restart
 re-activates the deployed release and ignores its flags.
 
+While `mode = "auto"`, `reconcile` and `status` say why such a plan waits: the
+rule that needs a human, or the host setting that is missing. `status` in
+embedded mode reads the settings of the shell it runs in, so run it with the
+same ones as `reconcile`.
+
 Execute re-checks the live policy. Clearing the policy path, switching
 `mode` to `manual`, adding a require-human match, or removing the signer key
 leaves pending automatic envelopes unexecuted. Human-signed envelopes

@@ -536,6 +536,13 @@ pub(crate) async fn run(
                         crate::output::issuer_line(&env, &issuer, &report.identity_issuer_waiting)
                     );
                 }
+                let refusal = report.latest_plan.and_then(|plan| plan.approval_refusal());
+                if refusal.is_some()
+                    && let Ok(policy) = client.environment_approval_policy(&env).await
+                    && policy.mode == "auto"
+                {
+                    crate::output::print_approval_refusal(&env, refusal);
+                }
             }
             crate::output::print_status_rows(&env, &rows);
             Ok(())

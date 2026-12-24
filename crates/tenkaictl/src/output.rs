@@ -149,6 +149,13 @@ pub(crate) fn instance_label(product: &str, instance: &str) -> String {
     }
 }
 
+/// Says which plan an automatic approval policy left for a person, and why.
+pub(crate) fn print_approval_refusal(env: &str, refusal: Option<(String, String)>) {
+    if let Some((plan, reason)) = refusal {
+        println!("{env} plan {plan} was not approved automatically: {reason}");
+    }
+}
+
 /// The rows of `status`, the same for embedded and remote targets.
 pub(crate) fn print_status_rows(env: &str, rows: &[tenkai::environment::StatusRow]) {
     if rows.is_empty() {
@@ -743,9 +750,14 @@ pub(crate) fn print_reconcile_report(report: reconciler::TickReport) {
                     result.environment
                 );
             }
-            reconciler::EnvironmentStatus::AwaitingApproval { plan_id, steps } => {
+            reconciler::EnvironmentStatus::AwaitingApproval {
+                plan_id,
+                steps,
+                reason,
+            } => {
+                let reason = reason.map_or_else(String::new, |reason| format!(": {reason}"));
                 println!(
-                    "{:<24} awaiting signed approval for {steps} step(s) in {plan_id}",
+                    "{:<24} awaiting signed approval for {steps} step(s) in {plan_id}{reason}",
                     result.environment
                 );
             }

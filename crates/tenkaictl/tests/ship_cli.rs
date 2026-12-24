@@ -367,6 +367,101 @@ fn automatic_approval_keeps_operator_choices() {
     assert!(ok, "{text}");
 }
 
+/// #1688: a plan the automatic policy leaves alone says why, and only then.
+#[test]
+fn an_unapproved_plan_names_what_stopped_the_automatic_policy() {
+    let cli = drill("auto-refusal");
+    let manifest = manifest(&cli);
+    let release = release_key(&cli);
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(ok, "{text}");
+    let args = ship_args(&manifest, &release, &cli.release_trust);
+    let source = [
+        "--source-uri",
+        "https://git.example.com/app",
+        "--revision",
+        "abc",
+        "--version",
+    ];
+    let ship = |version| cli.ok(&[&args[..], &source, &[version]].concat());
+    ship("0.1.0");
+    cli.ok(&["env", "subscribe", "staging", "app=nightly"]);
+
+    let missing = "needs TENKAI_PLAN_APPROVAL_DIR and TENKAI_PLAN_APPROVAL_TRUST_ROOTS to be set";
+    for text in [
+        cli.ok(&["reconcile", "--once"]),
+        cli.ok(&["status", "--env", "staging"]),
+    ] {
+        assert!(text.contains(missing), "{text}");
+    }
+
+    let apply = || {
+        let (ok, text) = reconcile(&cli, &cli.approval_trust);
+        assert!(ok && text.contains("applied"), "{text}");
+        let status = cli.ok(&["status", "--env", "staging"]);
+        assert!(!status.contains("automatically"), "{status}");
+    };
+    apply();
+    ship("0.2.0");
+    apply();
+
+    // A signer that lost its trust is named, also once it signed the plan.
+    ship("0.3.0");
+    let trusted = fs::read_to_string(&cli.approval_trust).unwrap();
+    let scoped = trusted.replace("[\"staging\"]", "[\"other\"]");
+    assert_ne!(scoped, trusted);
+    fs::write(&cli.approval_trust, scoped).unwrap();
+    let (ok, text) = reconcile(&cli, &cli.approval_trust);
+    assert!(!ok && text.contains("FAILED"), "{text}");
+    let status = cli
+        .command(&["status", "--env", "staging"])
+        .env("TENKAI_PLAN_APPROVAL_DIR", &cli.approvals)
+        .env("TENKAI_PLAN_APPROVAL_TRUST_ROOTS", &cli.approval_trust)
+        .output()
+        .unwrap();
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(status.contains("signer is not trusted"), "{status}");
+    fs::write(&cli.approval_trust, trusted).unwrap();
+    apply();
+
+    cli.ok(&["promote", "app@0.2.0", "nightly"]);
+    let server = remote::Remote::start(&cli, TOKEN);
+    let outputs = || {
+        let (ok, text) = reconcile(&cli, &cli.approval_trust);
+        assert!(ok && text.contains("awaiting signed approval"), "{text}");
+        [
+            text,
+            cli.ok(&["status", "--env", "staging"]),
+            server.ok(&["status", "--env", "staging"]),
+        ]
+    };
+    for text in outputs() {
+        assert!(
+            text.contains("downgrade or rollback requires a human"),
+            "{text}"
+        );
+    }
+
+    // The channel moved on, so the waiting downgrade no longer matters.
+    cli.ok(&["promote", "app@0.3.0", "nightly"]);
+    let status = [
+        &cli.ok(&["status", "--env", "staging"]),
+        &server.ok(&["status", "--env", "staging"]),
+    ]
+    .map(|text| text.contains("automatically"));
+    assert_eq!(status, [false, false]);
+    cli.ok(&["promote", "app@0.2.0", "nightly"]);
+
+    cli.ok(&["env", "approval-policy", "clear", "staging"]);
+    let [tick, local, remote] = outputs();
+    let line = tick.lines().find(|line| line.contains("awaiting")).unwrap();
+    let plan = line.split_once(" in ").unwrap().1;
+    assert!(!plan.contains(' '), "{line}");
+    for text in [local, remote] {
+        assert!(!text.contains(plan), "{text}");
+    }
+}
+
 #[test]
 fn automatic_approval_creates_no_key_where_it_is_refused() {
     let cli = drill("auto-approve-refused");

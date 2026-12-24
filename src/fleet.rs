@@ -715,6 +715,7 @@ mod tests {
                 steps: Vec::new(),
                 steps_truncated: false,
                 approval: None,
+                superseded: false,
             }),
             maintenance: None,
             constraints: Vec::new(),
