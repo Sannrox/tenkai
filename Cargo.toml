@@ -3,6 +3,10 @@ members = [".", "crates/*"]
 default-members = [".", "crates/*"]
 resolver = "2"
 
+# Modules that read the injected clock deny this lint; see clippy.toml.
+[workspace.lints.clippy]
+disallowed_methods = "allow"
+
 [package]
 name = "tenkai"
 version = "0.10.0-rc.1"
@@ -11,6 +15,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 readme = "README.md"
 description = "Local-first, constraint-based delivery control plane."
+
+[lints]
+workspace = true
 
 [dependencies]
 tenkai-wire = { path = "crates/tenkai-wire", version = "0.10.0-rc.1" }

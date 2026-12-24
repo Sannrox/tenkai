@@ -12,8 +12,12 @@
 //! second process against the same store is a standby (#1618). A community
 //! SQLite host has none.
 
+#![deny(clippy::disallowed_methods)]
+
 use std::sync::RwLock;
 use std::time::Instant;
+
+use crate::clock::Clock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriterRole {
@@ -31,22 +35,34 @@ pub enum WriterRole {
 #[derive(Debug)]
 pub struct WriterFence {
     role: RwLock<(WriterRole, Option<Instant>)>,
+    clock: Clock,
 }
 
 impl Default for WriterFence {
-    /// Starts as standby: nothing is written before the lease is acquired.
     fn default() -> Self {
-        Self {
-            role: RwLock::new((WriterRole::Standby, None)),
-        }
+        Self::new(Clock::system())
     }
 }
 
 impl WriterFence {
+    /// Starts as standby: nothing is written before the lease is acquired.
+    pub fn new(clock: Clock) -> Self {
+        Self {
+            role: RwLock::new((WriterRole::Standby, None)),
+            clock,
+        }
+    }
+
+    /// The clock this fence compares deadlines with. A lease renewal derives
+    /// the deadline from the same clock.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
     pub fn role(&self) -> WriterRole {
         match self.role.read() {
             Ok(current) => match current.1 {
-                Some(deadline) if Instant::now() >= deadline => WriterRole::Standby,
+                Some(deadline) if self.clock.instant() >= deadline => WriterRole::Standby,
                 _ => current.0.clone(),
             },
             // A poisoned lock fails closed.
@@ -83,18 +99,18 @@ mod tests {
 
     #[test]
     fn a_leader_past_its_deadline_reads_as_standby() {
-        let fence = WriterFence::default();
+        let clock = Clock::manual(1_000);
+        let fence = WriterFence::new(clock.clone());
         assert!(!fence.is_leader(), "starts as standby");
         let leader = WriterRole::Leader {
             holder: "hub-a".into(),
             generation: 3,
         };
-        fence.set_until(
-            leader.clone(),
-            Instant::now() + std::time::Duration::from_secs(60),
-        );
+        let ttl = std::time::Duration::from_secs(60);
+        fence.set_until(leader.clone(), clock.instant() + ttl);
+        clock.advance(ttl - std::time::Duration::from_millis(1));
         assert_eq!(fence.role(), leader);
-        fence.set_until(leader, Instant::now());
+        clock.advance(std::time::Duration::from_millis(1));
         assert_eq!(fence.role(), WriterRole::Standby);
     }
 }

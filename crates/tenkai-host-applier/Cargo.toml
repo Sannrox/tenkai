@@ -6,6 +6,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 description = "Root-side applier for Tenkai's privileged host releases (ADR 0041)."
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "tenkai-host-applier"
 path = "src/bin/tenkai-host-applier.rs"

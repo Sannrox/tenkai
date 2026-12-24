@@ -59,6 +59,7 @@ impl Ctx {
                 operational,
                 backup: Arc::new(backup),
             },
+            clock: crate::clock::Clock::system(),
             canary_schema_preflight: Arc::new(OnceCell::new()),
             outcome_inspection_enabled: true,
             release_trust_roots: None,
@@ -92,6 +93,7 @@ impl Ctx {
     ) -> Self {
         Self {
             backend: Backend::TenantHub { catalog, tenant },
+            clock: crate::clock::Clock::system(),
             canary_schema_preflight: Arc::new(OnceCell::new()),
             outcome_inspection_enabled: true,
             release_trust_roots: None,
@@ -104,6 +106,17 @@ impl Ctx {
             plan_proposer: None,
             release_reads: std::sync::Weak::new(),
         }
+    }
+
+    /// Read lease, fencing and admission time from `clock`. The store keeps
+    /// its own clock, so a caller that replaces one replaces both.
+    pub fn with_clock(mut self, clock: crate::clock::Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub(crate) fn clock(&self) -> &crate::clock::Clock {
+        &self.clock
     }
 
     /// Bind catalog writes and reads to one tenant schema.

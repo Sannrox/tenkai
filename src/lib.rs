@@ -186,6 +186,7 @@ pub mod change_set_pin;
 pub mod change_stream;
 pub mod channel_promotion;
 pub mod client;
+pub mod clock;
 pub mod clock_guard;
 pub mod cluster_namespace;
 pub mod command_result;

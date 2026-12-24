@@ -696,7 +696,6 @@ async fn admit_worker_pool(
     let mut env = crate::environment::environment(ctx, &content.environment).await?;
     let previous = crate::worker_pool::previous_replicas(&env.properties, &spec.product);
     let drain_started = crate::worker_pool::drain_started_at(&env.properties, &spec.product);
-    let now = crate::now_millis();
     let (decision, observed, next_drain, source) =
         match crate::worker_pool::admit_live_pool(crate::worker_pool::LivePoolAdmission {
             spec: &spec,
@@ -705,7 +704,7 @@ async fn admit_worker_pool(
             expected_generation: lease.generation,
             previous_replicas: previous,
             drain_started_at_ms: drain_started,
-            now_ms: now,
+            clock: ctx.clock(),
             restart,
         }) {
             Ok(result) => result,

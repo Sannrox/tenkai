@@ -7,6 +7,8 @@
 //! Fleet membership is kept as an environment-name index on the reconciler so a
 //! tick does not `list_kind` every environment object when nothing changed.
 
+#![deny(clippy::disallowed_methods)]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +18,7 @@ use tokio::sync::Semaphore;
 use super::change_scope::{self, ChangeScope, Touched};
 use super::environment_lifecycle;
 use super::*;
+use crate::clock::Clock;
 use crate::ontology::{KIND_ENVIRONMENT, env_id};
 use crate::pb::record::Object;
 
@@ -150,6 +153,7 @@ struct AdmissionGuard {
     environment: String,
     state: Arc<Mutex<SchedulerState>>,
     config: Config,
+    clock: Clock,
     completed: bool,
 }
 
@@ -162,7 +166,7 @@ impl AdmissionGuard {
         self.state.lock().expect("reconciler state lock").finish(
             &self.environment,
             succeeded,
-            crate::now_millis(),
+            self.clock.now_millis(),
             &self.config,
         );
         self.completed = true;
@@ -179,7 +183,7 @@ impl Drop for AdmissionGuard {
             self.state.lock().expect("reconciler state lock").finish(
                 &self.environment,
                 false,
-                crate::now_millis(),
+                self.clock.now_millis(),
                 &self.config,
             );
         }
@@ -217,6 +221,7 @@ async fn run_admitted(request: &TickRequest<'_>, ctx: Ctx) -> Result<TickReport>
     if ctx.tenant_unbound() && request.allowed_environments.is_none() {
         return Ok(TickReport::default());
     }
+    let clock = ctx.clock().clone();
     let mut promotion = ctx.clone();
     crate::channel_promotion::reconcile_tick(
         &mut promotion,
@@ -244,7 +249,7 @@ async fn run_admitted(request: &TickRequest<'_>, ctx: Ctx) -> Result<TickReport>
             .retain(&names);
         touched
     };
-    let now = crate::now_millis();
+    let now = clock.now_millis();
     let names: Vec<String> = {
         let scope = request.change_scope.lock().expect("change scope lock");
         names
@@ -264,7 +269,7 @@ async fn run_admitted(request: &TickRequest<'_>, ctx: Ctx) -> Result<TickReport>
             .state
             .lock()
             .expect("reconciler state lock")
-            .begin(&name, crate::now_millis());
+            .begin(&name, clock.now_millis());
         match admission {
             Admission::Busy => report.environments.push(EnvironmentResult {
                 environment: name,
@@ -287,6 +292,7 @@ async fn run_admitted(request: &TickRequest<'_>, ctx: Ctx) -> Result<TickReport>
                     environment: name.clone(),
                     state: Arc::clone(&request.state),
                     config: config.clone(),
+                    clock: clock.clone(),
                     completed: false,
                 };
                 let permits = Arc::clone(&permits);
@@ -345,7 +351,7 @@ async fn run_admitted(request: &TickRequest<'_>, ctx: Ctx) -> Result<TickReport>
         });
     }
     {
-        let now = crate::now_millis();
+        let now = clock.now_millis();
         let mut scope = request.change_scope.lock().expect("change scope lock");
         for result in &report.environments {
             let current = result.status == EnvironmentStatus::Current;

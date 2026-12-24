@@ -6,6 +6,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 description = "Authenticated HTTP host and remote client for the Tenkai application core."
 
+[lints]
+workspace = true
+
 [features]
 default = []
 ui = ["dep:reqwest", "dep:zip"]

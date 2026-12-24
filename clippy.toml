@@ -1,0 +1,10 @@
+# Raw time reads, refused in modules that take time from the injected clock
+# (#1662). The workspace allows the lint; such a module opts in with
+# `#![deny(clippy::disallowed_methods)]`, which also covers its submodules.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "read the injected tenkai::clock::Clock instead" },
+  { path = "std::time::SystemTime::elapsed", reason = "reads the system clock; read the injected tenkai::clock::Clock instead" },
+  { path = "std::time::Instant::now", reason = "read the injected tenkai::clock::Clock instead" },
+  { path = "std::time::Instant::elapsed", reason = "reads the system clock; use tenkai::clock::Clock::since" },
+  { path = "tenkai::now_millis", reason = "read the injected tenkai::clock::Clock instead" },
+]

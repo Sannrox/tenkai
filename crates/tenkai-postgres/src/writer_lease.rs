@@ -4,6 +4,8 @@
 //! a slow write never delays a renewal into a lapse, and publishes the result
 //! to the shared [`WriterFence`] the store checks before every write.
 
+#![deny(clippy::disallowed_methods)]
+
 use std::sync::Arc;
 
 use tenkai::execution_capabilities::ReplicaView;
@@ -150,7 +152,7 @@ impl PostgresHubWriterLease {
     pub fn renew(&self) -> Result<WriterRole> {
         // Taken before the request: the database's expiry is at least this
         // plus the lifetime, so the local deadline never outlives the lease.
-        let requested = std::time::Instant::now();
+        let requested = self.fence.clock().instant();
         self.record_executors();
         match self.on_connection(|inner| inner.acquire_writer_lease(&self.holder, self.ttl_ms)) {
             Ok(role) => {
