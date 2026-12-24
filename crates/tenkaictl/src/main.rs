@@ -119,10 +119,8 @@ async fn main() -> ExitCode {
                     .downcast_ref::<ReportedMachineFailure>()
                     .map(|reported| reported.0.clone())
                     .or_else(|| {
-                        error
-                            .chain()
-                            .find_map(|cause| cause.downcast_ref::<CommandRefusal>())
-                            .map(|refusal| refusal_result(machine_command, refusal))
+                        CommandRefusal::from_error(&error)
+                            .map(|refusal| refusal_result(machine_command, &refusal))
                     })
                     .or_else(|| {
                         remote.map(|failure| remote_failure_result(machine_command, failure))

@@ -5223,7 +5223,7 @@ fn failed_steps_message(
 }
 
 fn map_plan_lifecycle_error(error: anyhow::Error) -> ManagementError {
-    if let Some(refusal) = error.downcast_ref::<crate::command_result::CommandRefusal>() {
+    if let Some(refusal) = crate::command_result::CommandRefusal::from_error(&error) {
         return ManagementError::Denied {
             message: refusal.to_string(),
             reason: refusal.reason(),

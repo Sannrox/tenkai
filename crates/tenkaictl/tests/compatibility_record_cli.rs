@@ -3,6 +3,7 @@
 
 use std::fs;
 
+use tenkai::command_result::{CommandResultV1, REFUSAL_COMPATIBILITY};
 use tenkai::environment::EnvironmentInspectReport;
 
 #[allow(dead_code)]
@@ -137,10 +138,31 @@ fn remote_record_derives_an_observation_planning_accepts() {
     let cli = drill("tenkai-compatibility-record-remote");
     let remote = remote::Remote::start(&cli, TOKEN);
     assert!(remote.fail(&CHECK).contains("missing_evidence"));
+    let generation = || {
+        let report: EnvironmentInspectReport =
+            serde_json::from_str(&cli.ok(&["env", "inspect", "local"])).unwrap();
+        report.lease.generation.unwrap_or(0).to_string()
+    };
+
+    // The json-v1 refusal names the gate the same way on both targets.
+    let plan = ["--output", "json-v1", "plan", "--env", "local"];
+    let refusals = [
+        cli.fail(&plan),
+        remote.fail(&[&plan[..], &["--generation", &generation()]].concat()),
+    ]
+    .map(|text| {
+        let result: CommandResultV1 = serde_json::from_str(text.trim()).unwrap();
+        let error = result.error.unwrap();
+        (
+            error.code,
+            result.retry,
+            error.reason.expect("a named reason"),
+        )
+    });
+    assert_eq!(refusals[0], refusals[1]);
+    assert_eq!(refusals[0].2.code, REFUSAL_COMPATIBILITY);
+
     remote.ok(&record("web@1.0.0", &OBSERVED));
     remote.ok(&CHECK);
-    let report: EnvironmentInspectReport =
-        serde_json::from_str(&cli.ok(&["env", "inspect", "local"])).unwrap();
-    let generation = report.lease.generation.unwrap_or(0).to_string();
-    remote.ok(&["plan", "--env", "local", "--generation", &generation]);
+    remote.ok(&["plan", "--env", "local", "--generation", &generation()]);
 }
