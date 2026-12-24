@@ -103,6 +103,7 @@ pub(crate) async fn run(command: SelfUpgradeCommand) -> Result<()> {
             Ok(())
         }
         SelfUpgradeCommand::Apply { source, settle } => {
+            let client = readiness_client()?;
             let home = community_home(&source.home);
             let _held = home.lock()?;
             let (id, check) = candidate(&home, &source)?;
@@ -119,12 +120,13 @@ pub(crate) async fn run(command: SelfUpgradeCommand) -> Result<()> {
                 );
                 return Ok(());
             }
-            settle_switch(&home, &settle).await
+            settle_switch(&home, &settle, &client).await
         }
         SelfUpgradeCommand::Confirm { home, settle } => {
+            let client = readiness_client()?;
             let home = community_home(home);
             let _held = home.lock()?;
-            settle_switch(&home, &settle).await
+            settle_switch(&home, &settle, &client).await
         }
         SelfUpgradeCommand::Rollback {
             home,
@@ -224,7 +226,7 @@ fn describe(check: &StoreCheck) -> String {
 /// readiness does not come, roll back and restart again. A store the new
 /// version migrated cannot be rolled back while it may still run: that is
 /// reported for the operator instead.
-async fn settle_switch(home: &Home, settle: &Settle) -> Result<()> {
+async fn settle_switch(home: &Home, settle: &Settle, client: &reqwest::Client) -> Result<()> {
     let record = home.record()?.context("no server switch to settle")?;
     let Some(url) = &settle.ready_url else {
         restart_service(&settle.restart)?;
@@ -237,7 +239,7 @@ async fn settle_switch(home: &Home, settle: &Settle) -> Result<()> {
     let timeout = Duration::from_secs(settle.ready_timeout_secs);
     // A restart that fails is handled as readiness that did not come.
     let started = match restart_service(&settle.restart) {
-        Ok(()) => wait_ready(url, timeout).await,
+        Ok(()) => wait_ready(client, url, timeout).await,
         Err(error) => Err(error),
     };
     match started {
@@ -270,7 +272,7 @@ async fn settle_switch(home: &Home, settle: &Settle) -> Result<()> {
             let back = if settle.restart.is_empty() {
                 "restart the service".to_string()
             } else {
-                match wait_ready(url, timeout).await {
+                match wait_ready(client, url, timeout).await {
                     Ok(()) => "it is ready".into(),
                     Err(error) => format!("it is not ready either: {error:#}"),
                 }
@@ -326,12 +328,17 @@ fn restart_service(command: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Poll `url` until it answers 200 or `timeout` passes.
-async fn wait_ready(url: &str, timeout: Duration) -> Result<()> {
-    let client = reqwest::Client::builder()
+/// The client that polls readiness. Built before anything changes, so broken
+/// outbound trust settings are refused instead of rolling back a healthy server.
+fn readiness_client() -> Result<reqwest::Client> {
+    Ok(tenkai::outbound_tls::client()?
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+        .build()?)
+}
+
+/// Poll `url` until it answers 200 or `timeout` passes.
+async fn wait_ready(client: &reqwest::Client, url: &str, timeout: Duration) -> Result<()> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let last = match client.get(url).send().await {
@@ -522,6 +529,7 @@ mod tests {
                 ready_timeout_secs: 0,
                 restart: restart.clone(),
             },
+            &readiness_client().unwrap(),
         )
         .await
         .unwrap_err()
@@ -556,6 +564,7 @@ mod tests {
                 ready_timeout_secs: 5,
                 restart: Vec::new(),
             },
+            &readiness_client().unwrap(),
         )
         .await
         .unwrap();

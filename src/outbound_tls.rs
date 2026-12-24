@@ -3,8 +3,9 @@
 //! `TENKAI_CA_BUNDLE` names a PEM file of CA certificates that every Tenkai
 //! TLS client trusts in addition to the built-in roots: the registry and
 //! hub-model HTTP clients, OIDC discovery, webhooks, telemetry, remote gates,
-//! the runtime agent, the remote CLI and its login, the gRPC outcome
-//! provider, the remote backend and the PostgreSQL store.
+//! the runtime agent, the remote CLI and its login, the self-upgrade
+//! readiness probe, the gRPC outcome provider, the remote backend and the
+//! PostgreSQL store.
 //! `TENKAI_TLS_SYSTEM_ROOTS=false` drops the built-in roots, so only the
 //! bundle is trusted; that needs a bundle, and the remote backend, whose
 //! client cannot drop its roots yet, is refused over HTTPS. A bundle that
@@ -159,11 +160,19 @@ pub fn is_tls_url(url: &str) -> bool {
 }
 
 /// An async HTTP client builder with this process's outbound trust.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this is the sanctioned builder: it applies the outbound trust"
+)]
 pub fn client() -> Result<reqwest::ClientBuilder> {
     OutboundTrust::from_env()?.apply(reqwest::Client::builder())
 }
 
 /// A blocking HTTP client builder with this process's outbound trust.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this is the sanctioned builder: it applies the outbound trust"
+)]
 pub fn blocking_client() -> Result<reqwest::blocking::ClientBuilder> {
     OutboundTrust::from_env()?.apply_blocking(reqwest::blocking::Client::builder())
 }

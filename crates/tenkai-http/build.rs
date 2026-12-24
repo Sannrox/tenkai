@@ -88,6 +88,10 @@ fn embed_console() -> Result<(), Box<dyn std::error::Error>> {
 /// GitHub release downloads sometimes answer 504. Retry 5xx, 429, timeouts
 /// and connect errors.
 #[cfg(feature = "ui")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a build script has no operator trust settings; the bundle is checked against the pinned digest"
+)]
 fn download_console(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     const ATTEMPTS: u32 = 5;
     let mut last = None;
