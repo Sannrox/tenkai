@@ -730,7 +730,10 @@ async fn preflight_delta(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 async fn bind_isolated_bundle_locked(
     ctx: &mut Ctx,
     held: &HeldEnvironments,

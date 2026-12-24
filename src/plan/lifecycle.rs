@@ -816,7 +816,10 @@ fn plans_from_objects(
     Ok(plans)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 fn environment_plan_index_query<'a>(
     environment: &'a str,
     matching_key: Option<&'a str>,
@@ -840,7 +843,10 @@ fn environment_plan_index_query<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 async fn map_environment_plan_objects<T, F>(
     ctx: &mut Ctx,
     environment: &str,

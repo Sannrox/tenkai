@@ -383,7 +383,6 @@ impl CatalogGraph for PostgresTenantOperationalStore {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn takeover_lease(
         &self,
         tenant: Option<&str>,

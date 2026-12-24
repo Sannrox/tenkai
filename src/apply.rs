@@ -59,7 +59,10 @@ struct TargetAdapters<'a> {
     host_approvals: &'a [crate::plan_approval::ApprovalEnvelope],
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "re-exports `execute` for callers that still name it"
+)]
 pub use execution_attempt::{
     ExecutionAuthorization, ExecutionOptions, execute, execute_with_options,
 };

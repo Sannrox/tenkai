@@ -153,7 +153,10 @@ pub struct ManagementOperations {
 }
 
 impl ManagementOperations {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "public signature; grouping the arguments would break its callers"
+    )]
     pub fn new(
         auth: AuthStack,
         tenant_mode: bool,

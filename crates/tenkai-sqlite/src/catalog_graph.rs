@@ -166,7 +166,6 @@ impl CatalogGraph for SqliteStore {
         self.release_namespaced_lease(namespace, key, fencing_token)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn takeover_lease(
         &self,
         _tenant: Option<&str>,

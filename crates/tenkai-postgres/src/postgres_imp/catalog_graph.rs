@@ -413,7 +413,10 @@ impl Inner {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a takeover names both the lease it replaces and the one it issues"
+    )]
     pub fn catalog_takeover_lease(
         &self,
         schema: &str,
@@ -583,7 +586,10 @@ impl Inner {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the write, its fence and its events commit in one call"
+    )]
     pub fn catalog_guarded_put_objects_with_provider_events(
         &self,
         schema: &str,

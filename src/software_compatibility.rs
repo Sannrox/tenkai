@@ -706,7 +706,10 @@ fn visit_requirement_edge<'a>(
 }
 
 /// Evaluate in sorted component/contract order so identical evidence yields identical reports.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 fn evaluate_owned(
     profile: &CompatibilityProfile,
     release_digest: &str,

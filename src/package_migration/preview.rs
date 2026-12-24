@@ -112,7 +112,10 @@ pub async fn run_until_blocked(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public signature; grouping the arguments would break its callers"
+)]
 pub async fn run_until_blocked_in(
     ctx: &mut Ctx,
     name: &str,

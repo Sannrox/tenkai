@@ -358,7 +358,10 @@ impl SealedOpener {
     }
 
     /// The data key and the value it decrypts.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the pair is the data key and the value, destructured at once"
+    )]
     fn unwrap(
         &self,
         target: &SealedTarget,

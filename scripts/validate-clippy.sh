@@ -10,11 +10,14 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 # `unsafe` without a stated reason (#1608). `--lib` leaves tests, examples,
 # and binary entry points out by construction; build scripts are linted. A
 # site that must stay carries `#[expect(<lint>, reason = "...")]` next to it.
+# An `#[allow]`, or an `#[expect]` without a reason, is refused (#1701).
 cargo clippy --workspace --lib --all-features --locked -- -D warnings \
   -D clippy::unwrap_used \
   -D clippy::expect_used \
   -D clippy::panic \
-  -D unsafe_code
+  -D unsafe_code \
+  -D clippy::allow_attributes \
+  -D clippy::allow_attributes_without_reason
 
 # Outbound HTTP clients are built through `tenkai::outbound_tls`, which applies
 # the operator's trust settings (#1661). Tests keep raw clients.

@@ -369,7 +369,6 @@ pub fn require_memory_backed(path: &std::path::Path) -> Result<()> {
             anyhow::anyhow!("reading the filesystem of {}: {error}", path.display())
         });
     }
-    #[allow(clippy::unnecessary_cast)]
     let f_type = stat.f_type as i64;
     if !is_memory_backed(f_type) {
         bail!(

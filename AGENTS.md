@@ -48,7 +48,8 @@ repository-only operating Skill.
   strict linting when Clippy is available. `make validate` (`scripts/validate-clippy.sh`)
   adds a library-only pass that rejects `unwrap`, `expect`, `panic!`, and `unsafe`;
   tests, examples, and binary entry points are exempt, and a site that must
-  stay carries `#[expect(<lint>, reason = "...")]`. Modules that deny
+  stay carries `#[expect(<lint>, reason = "...")]`. The pass refuses `#[allow]`
+  and an `#[expect]` without a reason. Modules that deny
   `clippy::disallowed_methods` take time from `tenkai::clock::Clock`;
   `clippy.toml` lists the raw reads they refuse. A second list,
   `scripts/clippy-outbound/clippy.toml`, refuses raw HTTP clients in all library

@@ -318,8 +318,10 @@ impl<'a> EmbeddedCatalog<'a> {
 }
 
 impl CatalogReader for EmbeddedCatalog<'_> {
-    // Keep the explicit `Send` bound promised by the public transport seam.
-    #[allow(clippy::manual_async_fn)]
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the trait promises an explicit `Send` bound"
+    )]
     fn lookup_release<'a>(
         &'a mut self,
         release_id: &'a str,

@@ -356,7 +356,10 @@ fn free_bytes(path: &Path) -> Option<u64> {
         }
         stats.assume_init()
     };
-    #[allow(clippy::useless_conversion)] // the field widths differ by platform
+    #[expect(
+        clippy::useless_conversion,
+        reason = "the field widths differ by platform"
+    )]
     Some(u64::from(stats.f_bavail).saturating_mul(u64::from(stats.f_frsize)))
 }
 
