@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::{Result, bail};
 use tenkai::{apply, client, connectivity, plan, preview};
 
@@ -8,6 +10,7 @@ use crate::output::{print_history_page, print_machine_result};
 pub(crate) async fn run(
     ctx: &mut client::Ctx,
     command: EnvCommand,
+    database: &Path,
     output: OutputFormat,
 ) -> Result<()> {
     match command {
@@ -15,7 +18,9 @@ pub(crate) async fn run(
             name,
             description,
             connectivity,
-            ..
+            auto_approve,
+            approve_migrations,
+            reason: _,
         } => {
             // Parsed first, so invalid input registers nothing.
             let class = connectivity
@@ -28,6 +33,9 @@ pub(crate) async fn run(
                     "{}",
                     connectivity::set_connectivity_class(ctx, &name, class).await?
                 );
+            }
+            if auto_approve {
+                crate::auto_approval::enable(ctx, database, &name, approve_migrations).await?;
             }
         }
         EnvCommand::Preview {

@@ -109,9 +109,16 @@ tenkaictl ship deploy/tenkai.toml --channel nightly
   published release instead.
 
 The environment picks up each build on the next reconcile once it subscribes
-to the channel. It waits for a signed approval unless it opts into the
-[unattended approval policy](plan-approval.md#unattended-approval-policy). A
-build that fails its health probe is rolled back and held until the next one.
+to the channel. It waits for a signed approval unless you turn on
+[automatic approval](plan-approval.md#set-it-up). After the first `ship` has
+created the channel, run once on the Tenkai host:
+
+```bash
+tenkaictl env add staging --auto-approve
+tenkaictl env subscribe staging my-app=nightly
+```
+
+A build that fails its health probe is rolled back and held until the next one.
 
 Sample scheduled workflow: [nightly.yml](../examples/ci-publish/nightly.yml).
 

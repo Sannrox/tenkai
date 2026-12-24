@@ -70,6 +70,11 @@ pub struct ApprovalPolicy {
     /// [`DEBUG_SESSION_BOUND_MS`], which also applies when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debug_session_max_ms: Option<i64>,
+    /// Let `mode = "auto"` approve an upgrade that crosses a release declaring
+    /// `has_migration`. Absent is `false`: a human signs it. Rolling the
+    /// software back does not undo a migration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_approve_migrations: bool,
     /// SHA-256 of the TOML file bytes when loaded from disk.
     #[serde(skip)]
     source_digest: Option<String>,
@@ -376,7 +381,7 @@ pub fn evaluate(
             reason: crate::provision::risky_human_reason().into(),
         };
     }
-    if signals.has_migration {
+    if signals.has_migration && !policy.auto_approve_migrations {
         return Decision::RequireHuman {
             reason: "has_migration requires a human-signed envelope".into(),
         };
@@ -633,10 +638,11 @@ pub struct PlanApprovalView {
     pub policy_provider: Option<String>,
 }
 
+const MIGRATION_HUMAN_RULE: &str = "has_migration";
 const BUILTIN_HUMAN_RULES: &[&str] = &[
     "downgrade or rollback",
     "skip_gates",
-    "has_migration",
+    MIGRATION_HUMAN_RULE,
     "changes_identity_config",
 ];
 
@@ -660,6 +666,7 @@ pub fn effective_policy(properties: &HashMap<String, String>) -> Result<Effectiv
         PolicyMode::Auto => {
             let mut rules: Vec<String> = BUILTIN_HUMAN_RULES
                 .iter()
+                .filter(|rule| !(policy.auto_approve_migrations && **rule == MIGRATION_HUMAN_RULE))
                 .map(|rule| (*rule).to_string())
                 .collect();
             for rule in &policy.require_human {
@@ -1332,6 +1339,7 @@ exclude_requester = true
             continue_after_failure_max_criticality: None,
             debug_sessions: DebugSessions::Forbid,
             debug_session_max_ms: None,
+            auto_approve_migrations: false,
             source_digest: None,
         }
     }
@@ -2715,6 +2723,18 @@ n = 2
         assert!(!encoded.contains(&key.display().to_string()), "{encoded}");
         assert!(!encoded.contains("7".repeat(32).as_str()), "{encoded}");
 
+        let migrates = |view: &EffectiveApprovalPolicy| {
+            !view
+                .require_human
+                .iter()
+                .any(|rule| rule == "has_migration")
+        };
+        assert!(!migrates(&view));
+        let mut opted_in = auto_policy(&key, Some("payments"));
+        opted_in.auto_approve_migrations = true;
+        write_policy(&dir, &opted_in);
+        assert!(migrates(&effective_policy(&properties).unwrap()));
+
         fs::remove_file(&key).unwrap();
         let revoked = effective_policy(&properties).unwrap();
         assert!(revoked.configured);
@@ -2789,6 +2809,45 @@ n = 2
             ),
             Decision::RequireHuman { .. }
         ));
+    }
+
+    /// #1687: the opt-in releases upgrades across a migration and nothing else.
+    #[test]
+    fn auto_approve_migrations_only_lifts_the_migration_rule() {
+        let policy = ApprovalPolicy {
+            auto_approve_migrations: true,
+            ..auto_policy(Path::new("/tmp/key"), None)
+        };
+        let migration = DeliverySignals {
+            has_migration: true,
+            ..DeliverySignals::default()
+        };
+        let identity = DeliverySignals {
+            changes_identity_config: true,
+            ..migration
+        };
+        for (action, skip_gates, signals, waits_for) in [
+            (Action::Upgrade, false, migration, None),
+            (Action::Upgrade, true, migration, Some("skip_gates")),
+            (Action::Downgrade, false, migration, Some("downgrade")),
+            (Action::Rollback, false, migration, Some("rollback")),
+            (
+                Action::Upgrade,
+                false,
+                identity,
+                Some("changes_identity_config"),
+            ),
+        ] {
+            let plan = sample_plan(action, "api");
+            match (
+                evaluate(&policy, &plan, skip_gates, signals, None),
+                waits_for,
+            ) {
+                (Decision::Auto { .. }, None) => {}
+                (Decision::RequireHuman { reason }, Some(rule)) if reason.contains(rule) => {}
+                (decision, expected) => panic!("{action:?}: {decision:?}, expected {expected:?}"),
+            }
+        }
     }
 
     #[test]

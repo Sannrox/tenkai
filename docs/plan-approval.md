@@ -225,6 +225,56 @@ under its own signing domain and counted against the `debug_elevate`
 An environment may opt into automatic signing of the same envelope. Auto
 approval is never inferred from provider absence and is never the default.
 
+### Set it up
+
+After `tenkaictl init`, run this on the Tenkai host, as the user that owns the
+database:
+
+```sh
+tenkaictl env add staging --auto-approve
+```
+
+It registers `staging` if needed, creates a signing key that can approve only
+`staging`, trusts that key, and sets the policy. It then prints the two
+settings the server or `tenkaictl reconcile` must run with.
+
+| What | Where |
+| --- | --- |
+| Key and policy | `auto-approval/staging.ed25519` and `auto-approval/staging.policy.toml` beside the database |
+| Trust entry | the file `TENKAI_PLAN_APPROVAL_TRUST_ROOTS` names, else `plan-approval-trust.toml` beside the database |
+| Envelopes | the directory `TENKAI_PLAN_APPROVAL_DIR` names, else `approvals` beside the database |
+
+Export the settings the server already uses before you run the command, so the
+trust entry lands in the file the server reads. If you may not write that
+file, the error prints the content to give it by hand. Repeating the command changes
+nothing, and finishes a run that was interrupted. It never replaces a key or a
+policy, and never brings back a key, policy or trust entry you removed.
+
+To start over with a new key, remove the environment's key, policy file and
+trust entry, run `tenkaictl env approval-policy clear staging`, and repeat the
+command.
+
+The key is a seed file, so a production deploy profile refuses the command.
+There, and for a remote server, create the files below yourself.
+
+### Approve migrations
+
+A release that declares `has_migration` waits for a person. To let those
+through as well, add `--approve-migrations` when you set the environment up,
+or add this line to its policy file:
+
+```toml
+auto_approve_migrations = true
+```
+
+Rolling the software back does not undo a migration, so use this only where
+you can recreate the data. It applies to upgrades only: downgrades, rollbacks,
+skipped gates and `changes_identity_config` still wait. A server older than
+this field refuses a policy file that sets it. Set it only after every replica
+runs a release that knows it.
+
+### Policy file
+
 ```toml
 version = 1
 mode = "auto"          # or "manual"
@@ -295,9 +345,10 @@ next reconcile tick signs `$TENKAI_PLAN_APPROVAL_DIR/<plan-id>.json` with
 `policy_digest` bound to the policy document, then executes. These plans stay
 `awaiting_approval` until a human-signed envelope appears: skip-gates,
 every downgrade or rollback, and any upgrade that crosses a published release
-declaring `has_migration` or `changes_identity_config` in `[delivery]`.
-Downgrades require a human even when no release declares either flag. Those
-flags are signed with the release and always require a human under auto; they are not extra `[[require_human]]` matchers. A restart
+declaring `has_migration` (unless the policy
+[approves migrations](#approve-migrations)) or `changes_identity_config` in
+`[delivery]`. Downgrades require a human even when no release declares either flag. Those
+flags are signed with the release; they are not extra `[[require_human]]` matchers. A restart
 re-activates the deployed release and ignores its flags.
 
 Execute re-checks the live policy. Clearing the policy path, switching
