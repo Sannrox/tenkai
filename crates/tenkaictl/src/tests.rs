@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 use crate::args::{
     Cli, Command, DarkSiteCommand, KeysCommand, PlanCommand, RemediateCommand, SecretCommand,
@@ -10,6 +10,23 @@ use crate::catalog_args::ChannelCommand;
 use crate::env_args::{EnvCommand, MaintenanceCommand, OverlayCommand};
 use crate::topology_args::TopologyCommand;
 use crate::wave_args::WaveCommand;
+
+#[path = "../../../tests/support/credential_arguments.rs"]
+mod credential_arguments;
+
+#[test]
+fn no_argument_takes_a_credential_value() {
+    assert_eq!(
+        credential_arguments::credential_values(&Cli::command()),
+        [
+            // A runner's public id.
+            "tenkaictl runtime revoke credential_id",
+            // `<secret>/<key>` names a sealed value; `set` reads it from stdin.
+            "tenkaictl secret set secret",
+            "tenkaictl secret delete secret",
+        ],
+    );
+}
 
 #[test]
 fn parses_maintenance_window_configuration() {
