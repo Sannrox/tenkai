@@ -438,7 +438,10 @@ pub async fn source_revision(ctx: &mut Ctx, release_id: &str) -> String {
 /// Build durable outbox records for one terminal observation. Invalid or
 /// unsubscribed endpoints are skipped so apply cannot fail closed on delivery
 /// configuration.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public signature; grouping the arguments would break its callers"
+)]
 pub fn records_for_observation(
     endpoints: &[WebhookEndpoint],
     plan: &Plan,
@@ -490,7 +493,10 @@ pub fn records_for_observation(
     records
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 fn webhook_record(
     endpoint: &WebhookEndpoint,
     plan: &Plan,

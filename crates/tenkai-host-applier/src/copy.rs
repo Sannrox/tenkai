@@ -174,7 +174,6 @@ fn read_sealed_at(instance_fd: BorrowedFd<'_>) -> Result<Option<HostSealedValues
     let (file, _mode, size) =
         open_regular_at(instance_fd, SEALED_FILE).context("opening the spooled sealed values")?;
     let fs = rustix::fs::fstatfs(&file)?;
-    #[allow(clippy::unnecessary_cast)]
     if !tenkai::host_apply::sealed::is_memory_backed(fs.f_type as i64) {
         bail!(
             "the spooled sealed values are on persistent storage; the spool must be memory-backed (tmpfs)"

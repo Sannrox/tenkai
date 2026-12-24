@@ -185,7 +185,10 @@ pub trait CatalogGraph: Send + Sync {
         key: &str,
         fencing_token: &str,
     ) -> AnyResult<Lease>;
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a takeover names both the lease it replaces and the one it issues"
+    )]
     fn takeover_lease(
         &self,
         tenant: Option<&str>,
@@ -235,7 +238,10 @@ pub trait CatalogGraph: Send + Sync {
         events: &[ProviderEventRecord],
         observations: &[FeedbackObservation],
     ) -> AnyResult<()>;
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the write, its fence and its events commit in one call"
+    )]
     fn guarded_put_objects_with_provider_events(
         &self,
         tenant: Option<&str>,
@@ -880,7 +886,6 @@ impl CatalogGraph for MemoryCatalogGraph {
         Ok(lease)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn takeover_lease(
         &self,
         tenant: Option<&str>,

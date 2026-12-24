@@ -224,7 +224,10 @@ fn free_bytes(path: &Path) -> Result<u64, String> {
     }
     // SAFETY: statvfs returned 0, so it initialized `stat`.
     let stat = unsafe { stat.assume_init() };
-    #[allow(clippy::unnecessary_cast)] // field widths differ by platform
+    #[expect(
+        clippy::unnecessary_cast,
+        reason = "the field widths differ by platform"
+    )]
     Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 

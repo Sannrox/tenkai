@@ -601,7 +601,10 @@ async fn finalize_pending_attempts(
     Ok(repaired)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 async fn record_plan_outcomes(
     ctx: &mut Ctx,
     plan: &Plan,

@@ -3301,7 +3301,10 @@ async fn config_presets(
     Ok(views)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 async fn create_with_content(
     ctx: &mut Ctx,
     executors: &crate::software_executor::SoftwareExecutors,

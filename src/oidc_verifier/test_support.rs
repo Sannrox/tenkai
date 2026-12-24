@@ -1,9 +1,7 @@
 //! Test-only ES256 signer and JWKS helpers shared with server tests.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     reason = "test support behind the test-support feature: a broken fixture fails the calling test"
 )]
 

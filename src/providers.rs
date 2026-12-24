@@ -466,7 +466,10 @@ pub fn environment_configuration_digest(environment: &Object) -> String {
     format!("sha256:{:x}", digest.finalize())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public signature; grouping the arguments would break its callers"
+)]
 pub fn terminal_outcome_event(
     deployment_id: &str,
     plan_id: &str,

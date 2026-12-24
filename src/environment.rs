@@ -1052,7 +1052,10 @@ fn clear_unknown_origin(environment: &mut Object, product: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 fn transition_deployment(
     environment: &mut Object,
     product: &str,

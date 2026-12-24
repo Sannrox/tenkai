@@ -46,7 +46,7 @@ struct SystemInventoryProbe;
 /// Installed memory in GiB from `/proc/meminfo`. `MemTotal` excludes firmware
 /// and kernel reservations, so it rounds to the nearest GiB: a 32 GiB host
 /// reads 32, not 31.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn meminfo_gib(meminfo: &str) -> Result<Option<u64>> {
     const KIB_PER_GIB: u64 = 1024 * 1024;
     let Some(rest) = meminfo

@@ -1484,7 +1484,10 @@ async fn restore_after_health_gate(
     Ok(outcome)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate input, and a struct would only rename them"
+)]
 async fn record_live_restore_failure(
     ctx: &mut Ctx,
     started_at_ms: i64,

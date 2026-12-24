@@ -1,5 +1,11 @@
 //! Generated bindings for Tenkai-owned contracts in `proto/tenkai/`.
 
+#![expect(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "the generated bindings carry their own `allow` attributes"
+)]
+
 /// Catalog records (`Object`, `Link`, `Lease`, `Decision`, ...). Field numbers
 /// match the records earlier releases stored, so old payloads decode unchanged.
 pub mod record {

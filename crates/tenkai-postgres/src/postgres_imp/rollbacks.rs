@@ -130,7 +130,10 @@ impl Inner {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "public signature; grouping the arguments would break its callers"
+    )]
     pub fn transition_rollback(
         &self,
         schema: &str,
