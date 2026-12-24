@@ -5,6 +5,7 @@
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,
+    clippy::disallowed_methods,
     reason = "test support behind the test-support feature: a broken fixture fails the calling test"
 )]
 

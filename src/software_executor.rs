@@ -286,6 +286,10 @@ pub fn materialize_kubernetes_manifests(
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("reading manifest {}", path.display()))?;
         let rendered = substitute_instance_placeholder(&raw, request.instance_name());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "manifests rendered into a scratch directory for one apply"
+        )]
         std::fs::write(&out, rendered).with_context(|| format!("writing {}", out.display()))?;
     }
     Ok(materialized)

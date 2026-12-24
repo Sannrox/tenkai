@@ -721,7 +721,7 @@ impl WorkerLifecyclePort for LocalProcessWorkerLifecycle {
         let files = Self::paths(&dir, worker_id);
         std::fs::create_dir_all(&dir)?;
         require_generation(&files, request.expected_generation)?;
-        std::fs::write(files.control, "drain\n")?;
+        crate::atomic_state::write_file(&files.control, b"drain\n", None)?;
         Ok(())
     }
 
@@ -761,8 +761,8 @@ impl WorkerLifecyclePort for LocalProcessWorkerLifecycle {
                 self.fixture_bin.display()
             )
         })?;
-        std::fs::write(&files.cookie, &cookie)?;
-        std::fs::write(files.pid, child.id().to_string())?;
+        crate::atomic_state::write_file(&files.cookie, cookie.as_bytes(), None)?;
+        crate::atomic_state::write_file(&files.pid, child.id().to_string().as_bytes(), None)?;
         std::mem::forget(child);
         wait_for_path(&files.live, Duration::from_secs(2))?;
         wait_for_path(&files.cookie_live, Duration::from_secs(2))?;
@@ -775,7 +775,7 @@ impl WorkerLifecyclePort for LocalProcessWorkerLifecycle {
         if files.generation.exists() {
             require_generation(&files, request.scope.expected_generation)?;
         }
-        let _ = std::fs::write(&files.control, "stop\n");
+        let _ = crate::atomic_state::write_file(&files.control, b"stop\n", None);
         if process_identity_matches(&files) {
             terminate_pidfile(&files.pid);
         }
@@ -1116,10 +1116,11 @@ pub fn run_fixture_worker() -> Result<()> {
         {
             return Ok(());
         }
-        // A status snapshot rewritten every tick, not durable state: a
-        // rename keeps readers off partial bytes, and skipping the syncs of
-        // `atomic_state` keeps this loop off the disk.
         let tmp = format!("{live}.tmp");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a status snapshot rewritten every tick, not durable state: the rename keeps readers off partial bytes, and skipping the syncs keeps this loop off the disk"
+        )]
         std::fs::write(&tmp, serde_json::to_vec_pretty(&snapshot)?)?;
         std::fs::rename(&tmp, &live)?;
         std::thread::sleep(Duration::from_millis(50));

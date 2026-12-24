@@ -14,6 +14,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// `TENKAI_UI_BUNDLE` for offline builds, and refuses it unless its SHA-256
 /// matches the pin. Default builds never reach this code or the network.
 #[cfg(feature = "ui")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a build output; Cargo reruns an interrupted build script"
+)]
 fn embed_console() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{Cursor, Read};
     use std::path::{Component, PathBuf};

@@ -488,6 +488,10 @@ fn failed_restore_is_explicit(
     copy_store: crate::storage::CopyStoreFile,
 ) -> Result<bool> {
     let damaged = backup.with_extension("damaged.db");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a deliberately damaged copy the drill deletes"
+    )]
     std::fs::write(&damaged, b"not-a-sqlite-database")?;
     let dest = backup.with_extension("failed-restore.db");
     let failed = copy_store(&damaged, &dest).is_err();

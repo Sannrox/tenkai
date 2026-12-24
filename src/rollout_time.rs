@@ -367,6 +367,10 @@ fn write_docker_release(
         "volumes": [],
         "containers": containers
     });
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a generated input of one measurement run"
+    )]
     fs::write(
         docker_dir.join("host.json"),
         serde_json::to_vec_pretty(&topology)?,

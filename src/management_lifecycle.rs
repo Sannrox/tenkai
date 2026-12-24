@@ -1162,6 +1162,10 @@ pub struct RemotePublishFiles {
 }
 
 impl RemotePublishFiles {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a private staging directory, removed after the publish"
+    )]
     pub fn materialize(
         manifest: &str,
         signature: &SignatureEnvelope,
@@ -1231,6 +1235,10 @@ impl RemoteApprovalFiles {
         Self::materialize_set(approval, &[], trust_roots)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a private staging directory, removed after the operation"
+    )]
     pub fn materialize_set(
         approval: &ApprovalEnvelope,
         extra: &[ApprovalEnvelope],
@@ -2606,6 +2614,10 @@ fn collect_publish_entry(
     bail!("deploy input is not a file or directory: {relative}")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a private staging directory, removed after the publish"
+)]
 fn write_publish_inputs(
     dir: &Path,
     manifest_text: &str,

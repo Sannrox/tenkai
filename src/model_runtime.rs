@@ -681,6 +681,10 @@ impl WeightCache {
                 let bytes = registry.fetch(&pull).with_context(|| {
                     format!("pulling weights {} from {}", pull.digest, pull.registry)
                 })?;
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a private partial file, verified and renamed by the caller"
+                )]
                 std::fs::write(destination, bytes)
                     .with_context(|| format!("writing pulled weights to {}", destination.display()))
             }
@@ -1402,9 +1406,10 @@ impl ModelRuntimeExecutor for ReferenceLlamaCppExecutor {
         if let Some(parent) = self.active_handle_path().parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(
-            self.active_handle_path(),
-            serde_json::to_vec_pretty(&candidate)?,
+        crate::atomic_state::write_file(
+            &self.active_handle_path(),
+            &serde_json::to_vec_pretty(&candidate)?,
+            None,
         )?;
 
         if let Some(prev_handle) = previous_handle

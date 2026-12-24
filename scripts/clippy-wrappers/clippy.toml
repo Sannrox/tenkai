@@ -1,4 +1,5 @@
-# Raw HTTP clients, refused in all library and binary code (#1661).
+# Raw calls that have a sanctioned wrapper, refused in all library and binary
+# code: HTTP clients (#1661) and file replacement (#1660).
 # `scripts/validate-clippy.sh` runs a pass with only this list: the root
 # `clippy.toml` also lists raw time reads, which only some modules refuse.
 # Keep these entries in the root file too, so `#[expect]` holds in every pass.
@@ -11,4 +12,8 @@ disallowed-methods = [
   { path = "reqwest::blocking::Client::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
   { path = "reqwest::blocking::ClientBuilder::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
   { path = "reqwest::blocking::get", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  # Raw file replacement (#1660).
+  { path = "std::fs::write", reason = "replace the file with tenkai::atomic_state::write_file, which a crash cannot leave partial; a write that may be partial states why in `#[expect]`" },
+  # `allow-invalid`: the path exists only in crates with tokio's `fs` feature.
+  { path = "tokio::fs::write", allow-invalid = true, reason = "replace the file with tenkai::atomic_state::write_file, which a crash cannot leave partial; a write that may be partial states why in `#[expect]`" },
 ]

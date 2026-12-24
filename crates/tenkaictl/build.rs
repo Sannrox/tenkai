@@ -6,6 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a build output; Cargo reruns an interrupted build script"
+)]
 fn main() {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let docs = root.join("../../docs");
