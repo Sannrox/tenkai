@@ -14,10 +14,12 @@ use tenkai::release_signing::{
     verify_release,
 };
 use tenkai::{catalog, client, signer};
+use tenkai_http::RemoteFailure;
 
 use crate::authorization::embedded_management_actor;
 use crate::catalog_args::ShipArgs;
 use crate::release_render::{parse_assignments, render_text};
+use crate::remote_catalog::inspect_release;
 
 /// One release, rendered, signed, and verified against the trust roots.
 struct Signed {
@@ -25,6 +27,7 @@ struct Signed {
     envelope: SignatureEnvelope,
     roots: TrustRoots,
     spec: String,
+    release_id: String,
 }
 
 pub(crate) async fn embedded(ctx: &mut client::Ctx, args: ShipArgs) -> Result<()> {
@@ -37,12 +40,13 @@ pub(crate) async fn embedded(ctx: &mut client::Ctx, args: ShipArgs) -> Result<()
         artifact_registry: tenkai::oci_artifact::selected_registry().ok().flatten(),
         ..Default::default()
     };
-    println!(
-        "{}",
-        catalog::publish_loaded(ctx, signed.loaded, &options)
-            .await
-            .with_context(|| unpublished(&signed.spec, &args.channel))?
-    );
+    match catalog::publish_loaded(ctx, signed.loaded, &options).await {
+        Ok(published) => println!("{published}"),
+        Err(error) => {
+            let absent = matches!(ctx.get(&signed.release_id).await, Ok(None));
+            return Err(error.context(unpublished(&signed.spec, &args.channel, absent)));
+        }
+    }
     let promoted = catalog::promote_expecting(ctx, &actor, &signed.spec, &args.channel, None).await;
     println!(
         "{}",
@@ -58,14 +62,13 @@ pub(crate) async fn remote(client: &tenkai_http::RemoteClient, args: ShipArgs) -
         signed.envelope,
         signed.roots,
     )?;
-    println!(
-        "{}",
-        client
-            .publish_release(&request)
-            .await
-            .with_context(|| unpublished(&signed.spec, &args.channel))?
-            .message
-    );
+    match client.publish_release(&request).await {
+        Ok(published) => println!("{}", published.message),
+        Err(error) => {
+            let absent = nothing_to_promote(client, &signed.spec, &error).await;
+            return Err(error.context(unpublished(&signed.spec, &args.channel, absent)));
+        }
+    }
     let promoted = client
         .promote_release_expecting(&signed.spec, &args.channel, None)
         .await;
@@ -78,8 +81,38 @@ pub(crate) async fn remote(client: &tenkai_http::RemoteClient, args: ShipArgs) -
     Ok(())
 }
 
-/// Every ship signs new provenance, so an already published version is refused.
-fn unpublished(spec: &str, channel: &str) -> String {
+/// Whether a failed remote publication left nothing to promote: the request
+/// never arrived, or the server refused it and does not hold `spec`. A lost
+/// response, or a gateway answering for the server, may hide a publication
+/// that still lands, so a lookup proves nothing then.
+async fn nothing_to_promote(
+    client: &tenkai_http::RemoteClient,
+    spec: &str,
+    error: &anyhow::Error,
+) -> bool {
+    match error.downcast_ref::<RemoteFailure>() {
+        Some(RemoteFailure::NotSent(_)) => true,
+        Some(RemoteFailure::Rejected {
+            status: 400..=499, ..
+        }) => inspect_release(client, spec, "ship")
+            .await
+            .is_err_and(|error| {
+                matches!(
+                    error.downcast_ref::<RemoteFailure>(),
+                    Some(RemoteFailure::Rejected { status: 404, .. })
+                )
+            }),
+        _ => false,
+    }
+}
+
+/// Every ship signs new provenance, so an already published version is
+/// refused, and `promote` finishes it. When the version is `absent` that
+/// advice would fail too, so the cause stands alone.
+fn unpublished(spec: &str, channel: &str, absent: bool) -> String {
+    if absent {
+        return format!("publishing {spec} failed");
+    }
     format!(
         "publishing {spec} failed; if it is already published, use `tenkaictl promote {spec} {channel}`"
     )
@@ -162,15 +195,15 @@ fn sign(args: &ShipArgs) -> Result<Signed> {
         &envelope.statement.artifact_digest,
     )
     .context("the signing key is not accepted by the release trust roots")?;
-    let spec = format!(
-        "{}@{}",
-        loaded.manifest.product.name, loaded.manifest.product.version
-    );
+    let product = &loaded.manifest.product;
+    let spec = format!("{}@{}", product.name, product.version);
+    let release_id = tenkai::ontology::release_id(&product.name, &product.version);
     Ok(Signed {
         loaded,
         envelope,
         roots,
         spec,
+        release_id,
     })
 }
 

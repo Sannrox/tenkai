@@ -257,6 +257,89 @@ fn a_remote_ship_to_an_uninitialised_server_publishes_nothing() {
     assert_eq!(shipped(&server.ok(&args)), "1.0.0");
 }
 
+/// #1709: only a version that is in the catalog can be finished with `promote`.
+#[test]
+fn a_refused_publication_names_promote_only_for_a_published_version() {
+    let cli = drill("promote-hint");
+    let plain = manifest(&cli);
+    let digest = format!("sha256:{}", "ab".repeat(32));
+    let missing = plain.with_file_name("missing.toml");
+    fs::write(
+        &missing,
+        format!(
+            "{}[[artifacts]]\nregistry = \"registry.example.com\"\nrepository = \"edge/app\"\n\
+             digest = \"{digest}\"\nmedia_type = \"application/vnd.oci.image.manifest.v1+json\"\n",
+            fs::read_to_string(&plain).unwrap()
+        ),
+    )
+    .unwrap();
+    let store = cli.root.join("empty-store");
+    fs::create_dir_all(&store).unwrap();
+    let key = release_key(&cli);
+    let server = remote::Remote::start_with(
+        &cli,
+        TOKEN,
+        &[
+            ("TENKAI_RELEASE_TRUST_ROOTS", cli.release_trust.as_path()),
+            ("TENKAI_OCI_STORE", store.as_path()),
+        ],
+    );
+    let embedded = |args: &[&str]| {
+        let output = cli
+            .command(args)
+            .env("TENKAI_OCI_STORE", &store)
+            .output()
+            .unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(text).unwrap())
+    };
+    let remote = |args: &[&str]| server.output(args);
+    type Ship<'a> = &'a dyn Fn(&[&str]) -> (bool, String);
+    for (version, ship) in [("1.0.0", &embedded as Ship), ("2.0.0", &remote)] {
+        let args = |manifest| {
+            let mut args = ship_args(manifest, &key, &cli.release_trust);
+            args.extend(["--source-uri", "https://git.example.com/team/app"]);
+            args.extend(["--revision", "abc", "--version", version]);
+            args
+        };
+        let (shipped, refused) = ship(&args(&missing));
+        assert!(!shipped && refused.contains(&digest), "{refused}");
+        assert!(!refused.contains("promote"), "{refused}");
+
+        let (shipped, output) = ship(&args(&plain));
+        assert!(shipped, "{output}");
+        let (shipped, repeated) = ship(&args(&plain));
+        let promote = format!("tenkaictl promote app@{version} nightly");
+        assert!(!shipped && repeated.contains(&promote), "{repeated}");
+    }
+}
+
+/// A publication whose answer is lost may have happened, so `promote` stays
+/// on offer.
+#[test]
+fn a_ship_that_loses_its_connection_still_names_promote() {
+    let cli = drill("lost-response");
+    let manifest = manifest(&cli);
+    let key = release_key(&cli);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            // Read the request before hanging up, so it counts as sent.
+            let _ = std::io::Read::read(&mut stream.unwrap(), &mut [0; 1024]);
+        }
+    });
+    let mut args = ship_args(&manifest, &key, &cli.release_trust);
+    args.extend(["--source-uri", "https://git.example.com/team/app"]);
+    args.extend(["--revision", "abc", "--version", "1.0.0"]);
+    let (shipped, output) = remote::remote_output(&cli, TOKEN, &url, &args);
+    assert!(!shipped, "{output}");
+    assert!(
+        output.contains("tenkaictl promote app@1.0.0 nightly"),
+        "{output}"
+    );
+}
+
 /// `env add staging --auto-approve` on a host whose roots are already set.
 fn auto_approve(cli: &CliDrill, extra: &[&str]) -> (bool, String) {
     let output = cli
