@@ -5992,7 +5992,8 @@ mod tests {
     }
 
     /// #1690: the server checks declared artifact digests against its own
-    /// store, and publishes nothing when one is missing or altered.
+    /// store, and publishes nothing when one is missing or altered. #1708: a
+    /// release it already holds needs no store; changed content is immutable.
     #[tokio::test]
     async fn publish_release_verifies_artifacts_in_the_server_store() {
         use sha2::{Digest as _, Sha256};
@@ -6053,8 +6054,27 @@ mod tests {
         assert!(ctx.get(&release).await.unwrap().is_none());
 
         std::fs::write(&blob, b"image").unwrap();
+        ops.publish_release(&credential, request.clone())
+            .await
+            .unwrap();
+        let published = ctx.get(&release).await.unwrap().unwrap();
+
+        std::fs::remove_file(&blob).unwrap();
         ops.publish_release(&credential, request).await.unwrap();
-        assert!(ctx.get(&release).await.unwrap().is_some());
+        let repeated = ctx.get(&release).await.unwrap().unwrap();
+        assert_eq!(repeated.properties, published.properties);
+
+        let changed = std::fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("install = \"true\"", "install = \"echo changed\"");
+        std::fs::write(&manifest, changed).unwrap();
+        crate::dev_sign::sign_release(&root.join("keys"), &manifest, &signature, &trust).unwrap();
+        let changed =
+            crate::management_lifecycle::load_publish_request(&manifest, &signature, &trust)
+                .unwrap();
+        let refused = ops.publish_release(&credential, changed).await;
+        let refused = format!("{:?}", refused.unwrap_err());
+        assert!(refused.contains("immutable"), "{refused}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
