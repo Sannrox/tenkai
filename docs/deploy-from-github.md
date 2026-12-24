@@ -92,8 +92,9 @@ tenkaictl ship deploy/tenkai.toml --channel nightly
   that tag as `$TENKAI_VERSION` in the deploy commands. `--artifact` and
   `--sbom` pin declared `[[artifacts]]` as in
   [release render](manifest.md#render-before-signing). Publishing such a
-  release needs `TENKAI_OCI_STORE` and `--target embedded`; a remote server
-  refuses it.
+  release needs `TENKAI_OCI_STORE` on the host that publishes: the server, or
+  this machine with `--target embedded`. A digest that store does not hold is
+  refused.
 - **Provenance.** The source URL and revision come from the Git checkout that
   holds the manifest, without credentials. Pass `--source-uri` and
   `--revision` outside one, or when `origin` is a local path.
