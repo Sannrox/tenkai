@@ -528,18 +528,34 @@ pub async fn supervise(
     Ok(status)
 }
 
+/// How long [`wait_for_process_group_exit`] accepts `EPERM` before it fails.
+const GROUP_EXIT_DENIED_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Wait until `process_group` is gone. macOS answers `EPERM`, not `ESRCH`,
+/// while every member has exited but one is not reaped yet (#1695); a process
+/// this user may not signal answers the same, so that wait is bounded.
 #[expect(
     unsafe_code,
     reason = "flock and process-group signals have no std API"
 )]
 async fn wait_for_process_group_exit(process_group: i32) -> Result<()> {
+    let mut denied_since = None;
     loop {
         if unsafe { libc::kill(-process_group, 0) } != 0 {
             let error = std::io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::ESRCH) {
-                return Ok(());
+            match error.raw_os_error() {
+                Some(libc::ESRCH) => return Ok(()),
+                Some(libc::EPERM)
+                    if denied_since
+                        .get_or_insert_with(tokio::time::Instant::now)
+                        .elapsed()
+                        < GROUP_EXIT_DENIED_LIMIT => {}
+                _ => {
+                    return Err(error).context(
+                        "could not confirm that the deployment command's processes exited",
+                    );
+                }
             }
-            return Err(error.into());
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
@@ -797,6 +813,54 @@ mod tests {
             "{missing}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A process group whose only member has exited but is not reaped yet:
+    /// macOS answers `EPERM` for it, as it does for a moment after every
+    /// deployment command that left a child behind (#1695).
+    fn exited_unreaped_group() -> (std::process::Child, i32) {
+        let child = std::process::Command::new("true")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let waited = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                child.id(),
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        assert_eq!(waited, 0, "{}", std::io::Error::last_os_error());
+        let group = child.id() as i32;
+        (child, group)
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_group_outlasts_its_exited_members() {
+        let (mut child, group) = exited_unreaped_group();
+        let (gone, ()) = tokio::join!(wait_for_process_group_exit(group), async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            child.wait().unwrap();
+        });
+        gone.unwrap();
+    }
+
+    /// A group that never becomes signallable fails, so the mutation lock is
+    /// not released over a process that may still run. Linux reports an
+    /// unreaped member as alive, so only macOS can stage this.
+    #[cfg(target_os = "macos")]
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_an_unsignallable_group_is_bounded() {
+        let (mut child, group) = exited_unreaped_group();
+        let error = wait_for_process_group_exit(group).await.unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("could not confirm that the deployment command's processes exited"),
+            "{error:#}"
+        );
+        child.wait().unwrap();
     }
 
     /// Holds generation `own`; another controller takes `own + 1` after the
