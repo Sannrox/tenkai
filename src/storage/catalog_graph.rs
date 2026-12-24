@@ -3,11 +3,14 @@
 //! Community SQLite ignores `tenant`. A hub catalog write without a tenant
 //! fails closed (ADR 0038).
 
+#![deny(clippy::disallowed_methods)]
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result as AnyResult, bail};
 
+use crate::clock::Clock;
 use crate::feedback_observation::FeedbackObservation;
 use crate::ontology::{
     CHANNEL_REVISION_FLOOR, KIND_CHANNEL, KIND_ENVIRONMENT, KIND_ENVIRONMENT_EXECUTION, KIND_PLAN,
@@ -148,39 +151,7 @@ pub trait CatalogGraph: Send + Sync {
         &self,
         tenant: Option<&str>,
         refreshes: &[LeaseRefresh],
-    ) -> AnyResult<Vec<Lease>> {
-        let mut leases = Vec::with_capacity(refreshes.len());
-        for refresh in refreshes {
-            if refresh.extend {
-                leases.push(self.refresh_lease(
-                    tenant,
-                    &refresh.namespace,
-                    &refresh.key,
-                    &refresh.fencing_token,
-                    refresh.ttl_ms,
-                )?);
-            } else {
-                let lease = self
-                    .get_lease(tenant, &refresh.namespace, &refresh.key)?
-                    .with_context(|| {
-                        format!(
-                            "embedded lease {}/{} does not exist",
-                            refresh.namespace, refresh.key
-                        )
-                    })?;
-                anyhow::ensure!(
-                    lease.status == "active"
-                        && lease.fencing_token == refresh.fencing_token
-                        && lease.expires_at_ms > crate::now_millis(),
-                    "embedded lease {}/{} is not the active fenced holder",
-                    refresh.namespace,
-                    refresh.key
-                );
-                leases.push(lease);
-            }
-        }
-        Ok(leases)
-    }
+    ) -> AnyResult<Vec<Lease>>;
     /// Refresh `refreshes` and guarded-put `object` in one catalog transaction.
     ///
     /// When a refreshed lease matches `object_namespace`/`object_key`, the
@@ -342,6 +313,7 @@ pub trait CatalogGraph: Send + Sync {
 pub struct MemoryCatalogGraph {
     partitions: Arc<Mutex<BTreeMap<String, Partition>>>,
     principal: String,
+    clock: Clock,
 }
 
 #[derive(Clone, Default)]
@@ -390,7 +362,14 @@ impl MemoryCatalogGraph {
         Self {
             partitions: Arc::new(Mutex::new(BTreeMap::new())),
             principal: "tenkai".into(),
+            clock: Clock::system(),
         }
+    }
+
+    /// This handle on the same maps, reading time from `clock`.
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
     }
 
     fn lock(&self) -> AnyResult<std::sync::MutexGuard<'_, BTreeMap<String, Partition>>> {
@@ -460,11 +439,16 @@ impl CatalogGraph for MemoryCatalogGraph {
         if partition.objects.contains_key(&object.id) {
             return Err(StoreError::already_exists("object", object.id));
         }
-        persist_memory_object(partition, object, &self.principal, None).map_err(|error| {
-            match error.downcast::<StoreError>() {
-                Ok(store) => store,
-                Err(error) => StoreError::Database(error.to_string()),
-            }
+        persist_memory_object(
+            partition,
+            object,
+            &self.principal,
+            None,
+            self.clock.now_millis(),
+        )
+        .map_err(|error| match error.downcast::<StoreError>() {
+            Ok(store) => store,
+            Err(error) => StoreError::Database(error.to_string()),
         })
     }
 
@@ -474,7 +458,13 @@ impl CatalogGraph for MemoryCatalogGraph {
         let mut partitions = self.lock()?;
         let partition = partitions.entry(Self::key(tenant)).or_default();
         let previous = partition.objects.get(&object.id).cloned();
-        persist_memory_object(partition, object, &self.principal, previous.as_ref())
+        persist_memory_object(
+            partition,
+            object,
+            &self.principal,
+            previous.as_ref(),
+            self.clock.now_millis(),
+        )
     }
 
     fn delete(&self, tenant: Option<&str>, id: &str) -> AnyResult<()> {
@@ -487,7 +477,7 @@ impl CatalogGraph for MemoryCatalogGraph {
             .get(id)
             .map(|object| object.kind.clone())
             .unwrap_or_default();
-        log_memory_write(partition, id, &kind);
+        log_memory_write(partition, id, &kind, self.clock.now_millis());
         let unlinked: Vec<Link> = partition
             .links
             .values()
@@ -495,7 +485,7 @@ impl CatalogGraph for MemoryCatalogGraph {
             .cloned()
             .collect();
         for link in &unlinked {
-            log_memory_link(partition, link);
+            log_memory_link(partition, link, self.clock.now_millis());
         }
         partition.objects.remove(id);
         partition.environments.remove(id);
@@ -674,7 +664,7 @@ impl CatalogGraph for MemoryCatalogGraph {
             }
             return Ok(());
         }
-        log_memory_link(partition, &link);
+        log_memory_link(partition, &link, self.clock.now_millis());
         partition.links.insert(link.id.clone(), link);
         Ok(())
     }
@@ -684,7 +674,7 @@ impl CatalogGraph for MemoryCatalogGraph {
         if let Some(partition) = partitions.get_mut(&Self::key(tenant))
             && let Some(link) = partition.links.remove(id)
         {
-            log_memory_link(partition, &link);
+            log_memory_link(partition, &link, self.clock.now_millis());
         }
         Ok(())
     }
@@ -751,7 +741,7 @@ impl CatalogGraph for MemoryCatalogGraph {
         ttl_ms: i64,
     ) -> AnyResult<Lease> {
         anyhow::ensure!(ttl_ms > 0, "embedded lease TTL must be positive");
-        let now = crate::now_millis();
+        let now = self.clock.now_millis();
         let mut partitions = self.lock()?;
         let partition = partitions.entry(Self::key(tenant)).or_default();
         let lease_key = (namespace.to_owned(), key.to_owned());
@@ -812,14 +802,58 @@ impl CatalogGraph for MemoryCatalogGraph {
         anyhow::ensure!(ttl_ms > 0, "embedded lease TTL must be positive");
         let mut partitions = self.lock()?;
         let partition = partitions.entry(Self::key(tenant)).or_default();
-        let mut lease = require_memory_lease(partition, namespace, key, fencing_token)?;
-        let now = crate::now_millis();
+        let mut lease = require_memory_lease(
+            partition,
+            namespace,
+            key,
+            fencing_token,
+            self.clock.now_millis(),
+        )?;
+        let now = self.clock.now_millis();
         lease.refreshed_at_ms = now;
         lease.expires_at_ms = now.saturating_add(ttl_ms);
         partition
             .leases
             .insert((namespace.to_owned(), key.to_owned()), lease.clone());
         Ok(lease)
+    }
+
+    fn refresh_leases(
+        &self,
+        tenant: Option<&str>,
+        refreshes: &[LeaseRefresh],
+    ) -> AnyResult<Vec<Lease>> {
+        let mut leases = Vec::with_capacity(refreshes.len());
+        for refresh in refreshes {
+            if refresh.extend {
+                leases.push(self.refresh_lease(
+                    tenant,
+                    &refresh.namespace,
+                    &refresh.key,
+                    &refresh.fencing_token,
+                    refresh.ttl_ms,
+                )?);
+            } else {
+                let lease = self
+                    .get_lease(tenant, &refresh.namespace, &refresh.key)?
+                    .with_context(|| {
+                        format!(
+                            "embedded lease {}/{} does not exist",
+                            refresh.namespace, refresh.key
+                        )
+                    })?;
+                anyhow::ensure!(
+                    lease.status == "active"
+                        && lease.fencing_token == refresh.fencing_token
+                        && lease.expires_at_ms > self.clock.now_millis(),
+                    "embedded lease {}/{} is not the active fenced holder",
+                    refresh.namespace,
+                    refresh.key
+                );
+                leases.push(lease);
+            }
+        }
+        Ok(leases)
     }
 
     fn release_lease(
@@ -831,9 +865,15 @@ impl CatalogGraph for MemoryCatalogGraph {
     ) -> AnyResult<Lease> {
         let mut partitions = self.lock()?;
         let partition = partitions.entry(Self::key(tenant)).or_default();
-        let mut lease = require_memory_lease(partition, namespace, key, fencing_token)?;
+        let mut lease = require_memory_lease(
+            partition,
+            namespace,
+            key,
+            fencing_token,
+            self.clock.now_millis(),
+        )?;
         lease.status = "released".into();
-        lease.released_at_ms = crate::now_millis();
+        lease.released_at_ms = self.clock.now_millis();
         partition
             .leases
             .insert((namespace.to_owned(), key.to_owned()), lease.clone());
@@ -862,10 +902,10 @@ impl CatalogGraph for MemoryCatalogGraph {
         anyhow::ensure!(
             current.fencing_token == expected_token
                 && current.expires_at_ms == expected_expires_at
-                && current.expires_at_ms <= crate::now_millis(),
+                && current.expires_at_ms <= self.clock.now_millis(),
             "embedded lease takeover precondition failed"
         );
-        let now = crate::now_millis();
+        let now = self.clock.now_millis();
         let lease = Lease {
             namespace: namespace.into(),
             key: key.into(),
@@ -896,7 +936,13 @@ impl CatalogGraph for MemoryCatalogGraph {
     ) -> AnyResult<Object> {
         let mut partitions = self.lock()?;
         let partition = partitions.entry(Self::key(tenant)).or_default();
-        require_memory_lease(partition, namespace, key, fencing_token)?;
+        require_memory_lease(
+            partition,
+            namespace,
+            key,
+            fencing_token,
+            self.clock.now_millis(),
+        )?;
         let previous = partition.objects.get(&object.id).cloned();
         if create && previous.is_some() {
             return Err(StoreError::already_exists("object", object.id.clone()).into());
@@ -908,7 +954,13 @@ impl CatalogGraph for MemoryCatalogGraph {
                 object.id
             );
         }
-        persist_memory_object(partition, object, &self.principal, previous.as_ref())
+        persist_memory_object(
+            partition,
+            object,
+            &self.principal,
+            previous.as_ref(),
+            self.clock.now_millis(),
+        )
     }
 
     fn guarded_put_many(
@@ -1066,19 +1118,25 @@ impl CatalogGraph for MemoryCatalogGraph {
             let mut target = previous.clone();
             writes.apply_properties(&mut target);
             // The only fallible write goes first; the map updates below cannot fail.
-            persist_memory_object(partition, target, &self.principal, Some(&previous))?;
+            persist_memory_object(
+                partition,
+                target,
+                &self.principal,
+                Some(&previous),
+                self.clock.now_millis(),
+            )?;
             for write in &writes.writes {
                 match write {
                     super::ActionWrite::SetProperty { .. } => {}
                     super::ActionWrite::CreateLink(link) => {
                         if !partition.links.contains_key(&link.id) {
-                            log_memory_link(partition, link);
+                            log_memory_link(partition, link, self.clock.now_millis());
                             partition.links.insert(link.id.clone(), link.clone());
                         }
                     }
                     super::ActionWrite::DeleteLink(id) => {
                         if let Some(link) = partition.links.remove(id) {
-                            log_memory_link(partition, &link);
+                            log_memory_link(partition, &link, self.clock.now_millis());
                         }
                     }
                 }
@@ -1088,6 +1146,7 @@ impl CatalogGraph for MemoryCatalogGraph {
                 action_name,
                 target_id,
                 &params,
+                self.clock.now_millis(),
             ));
         }
         Ok(ActionResult {
@@ -1157,7 +1216,13 @@ impl MemoryCatalogGraph {
         let key = Self::key(tenant);
         let mut partition = partitions.get(&key).cloned().unwrap_or_default();
         if let Some((namespace, lease_key, token)) = lease {
-            require_memory_lease(&partition, namespace, lease_key, token)?;
+            require_memory_lease(
+                &partition,
+                namespace,
+                lease_key,
+                token,
+                self.clock.now_millis(),
+            )?;
         }
         let previous: Vec<Object> =
             objects
@@ -1174,6 +1239,7 @@ impl MemoryCatalogGraph {
                 object.clone(),
                 &self.principal,
                 Some(&previous),
+                self.clock.now_millis(),
             )?;
         }
         for event in events {
@@ -1223,12 +1289,13 @@ fn action_decision(
     action: &str,
     target_id: &str,
     params: &HashMap<String, String>,
+    now: i64,
 ) -> Decision {
     let mut evidence = params.clone();
     evidence.insert("decision".into(), "allow".into());
     Decision {
         id: uuid::Uuid::new_v4().to_string(),
-        timestamp: crate::now_millis(),
+        timestamp: now,
         actor: principal.into(),
         action: action.into(),
         reason: "execute_action".into(),
@@ -1328,25 +1395,25 @@ fn integer_property(object: &Object, key: &str) -> i64 {
 }
 
 /// Append one write-log row, as the stores do inside the write's transaction.
-fn log_memory_write(partition: &mut Partition, object_id: &str, kind: &str) {
+fn log_memory_write(partition: &mut Partition, object_id: &str, kind: &str, now: i64) {
     partition.write_seq += 1;
     let row = CatalogWrite {
         seq: partition.write_seq,
         object_id: object_id.into(),
         kind: kind.into(),
     };
-    partition.writes.push((crate::now_millis(), row));
+    partition.writes.push((now, row));
 }
 
 /// Log both endpoints of an added or removed link.
-fn log_memory_link(partition: &mut Partition, link: &Link) {
+fn log_memory_link(partition: &mut Partition, link: &Link, now: i64) {
     for id in [&link.from_id, &link.to_id] {
         let kind = partition
             .objects
             .get(id)
             .map(|object| object.kind.clone())
             .unwrap_or_default();
-        log_memory_write(partition, id, &kind);
+        log_memory_write(partition, id, &kind, now);
     }
 }
 
@@ -1355,20 +1422,21 @@ fn persist_memory_object(
     object: Object,
     principal: &str,
     previous: Option<&Object>,
+    now: i64,
 ) -> AnyResult<Object> {
-    let object = upsert_memory_typed(partition, object)?;
+    let object = upsert_memory_typed(partition, object, now)?;
     if let Some(previous) = previous {
-        record_memory_changes(partition, previous, &object, principal);
+        record_memory_changes(partition, previous, &object, principal, now);
     }
-    log_memory_write(partition, &object.id, &object.kind);
+    log_memory_write(partition, &object.id, &object.kind, now);
     partition.objects.insert(object.clone());
     Ok(object)
 }
 
-fn upsert_memory_typed(partition: &mut Partition, object: Object) -> AnyResult<Object> {
+fn upsert_memory_typed(partition: &mut Partition, object: Object, now: i64) -> AnyResult<Object> {
     match object.kind.as_str() {
         KIND_ENVIRONMENT => {
-            upsert_memory_environment(partition, &object)?;
+            upsert_memory_environment(partition, &object, now)?;
             Ok(object)
         }
         KIND_RELEASE => {
@@ -1384,7 +1452,11 @@ fn upsert_memory_typed(partition: &mut Partition, object: Object) -> AnyResult<O
     }
 }
 
-fn upsert_memory_environment(partition: &mut Partition, object: &Object) -> AnyResult<()> {
+fn upsert_memory_environment(
+    partition: &mut Partition,
+    object: &Object,
+    now: i64,
+) -> AnyResult<()> {
     let existing = partition.environments.get(&object.id);
     let was_retired = existing
         .and_then(|environment| {
@@ -1402,7 +1474,6 @@ fn upsert_memory_environment(partition: &mut Partition, object: &Object) -> AnyR
         .into());
     }
     if crate::environment::is_retired_object(object) {
-        let now = crate::now_millis();
         let active_claim = partition.runtime_claims.values().any(|claim| {
             (claim.environment_id == object.name || claim.environment_id == object.id)
                 && claim.expires_at > now
@@ -1646,6 +1717,7 @@ fn require_memory_lease(
     namespace: &str,
     key: &str,
     fencing_token: &str,
+    now: i64,
 ) -> AnyResult<Lease> {
     let lease = partition
         .leases
@@ -1655,7 +1727,7 @@ fn require_memory_lease(
     anyhow::ensure!(
         lease.status == "active"
             && lease.fencing_token == fencing_token
-            && lease.expires_at_ms > crate::now_millis(),
+            && lease.expires_at_ms > now,
         "embedded lease {namespace}/{key} is not the active fenced holder"
     );
     Ok(lease)
@@ -1693,8 +1765,8 @@ fn record_memory_changes(
     previous: &Object,
     next: &Object,
     principal: &str,
+    timestamp: i64,
 ) {
-    let timestamp = crate::now_millis();
     prune_memory_execution_claim_history(partition, next, timestamp);
     if skip_execution_claim_heartbeat(previous, next) {
         return;
@@ -1963,7 +2035,7 @@ mod tests {
             .insert("tenkai.retirement.actor".into(), "tester".into());
         retired.properties.insert(
             "tenkai.retirement.at".into(),
-            crate::now_millis().to_string(),
+            Clock::system().now_millis().to_string(),
         );
         let error = graph.put(tenant, retired).unwrap_err();
         let message = error.to_string();
@@ -2134,7 +2206,7 @@ mod tests {
     fn runtime_progress_outlives_a_later_claim() {
         use crate::storage::OperationalStore as _;
         let store = MemoryCatalogGraph::new();
-        let expiry = crate::now_millis() + 10_000;
+        let expiry = Clock::system().now_millis() + 10_000;
         let claim = store
             .claim_runtime_plan("prod", "plan-1", "runtime-a", expiry)
             .unwrap()
@@ -2161,7 +2233,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "tenkai-765-memory-outbox-{}-{}.db",
             std::process::id(),
-            crate::now_millis()
+            Clock::system().now_millis()
         ));
         let _ = std::fs::remove_file(&path);
         let store = MemoryCatalogGraph::open(&path).unwrap();

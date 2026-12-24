@@ -1238,7 +1238,8 @@ mod tests {
         .await
         .unwrap();
 
-        let reconciler = Reconciler::new(ctx.clone(), config()).unwrap();
+        let clock = crate::clock::Clock::manual(crate::now_millis());
+        let reconciler = Reconciler::new(ctx.clone().with_clock(clock.clone()), config()).unwrap();
         let report = reconciler.run_once().await.unwrap();
         assert!(
             matches!(
@@ -1249,6 +1250,19 @@ mod tests {
             "{:?}",
             report.environments[0].status
         );
+        // The failure backs off on the context's clock, not on real time.
+        let retry_at = clock.now_millis() + 100;
+        let report = reconciler.run_once().await.unwrap();
+        assert_eq!(
+            report.environments[0].status,
+            EnvironmentStatus::Deferred { retry_at }
+        );
+        clock.advance(Duration::from_millis(100));
+        let report = reconciler.run_once().await.unwrap();
+        assert!(matches!(
+            report.environments[0].status,
+            EnvironmentStatus::Failed { .. }
+        ));
         let _ = std::fs::remove_file(&database);
     }
 

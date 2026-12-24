@@ -6,6 +6,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 description = "Networked Tenkai control-plane host."
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "tenkai-server"
 path = "src/main.rs"

@@ -412,7 +412,7 @@ mod tests {
             expected_generation: generation,
             previous_replicas: previous,
             drain_started_at_ms,
-            now_ms,
+            clock: &crate::clock::Clock::manual(now_ms),
             restart,
         })
         .unwrap()
@@ -1077,7 +1077,7 @@ replicas = 1
             expected_generation: 1,
             previous_replicas: 1,
             drain_started_at_ms: None,
-            now_ms: crate::now_millis(),
+            clock: &crate::clock::Clock::system(),
             restart: false,
         })
         .unwrap_err()

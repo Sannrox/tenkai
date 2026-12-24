@@ -6,6 +6,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 description = "Helm, kubectl, Docker, in-process Kubernetes, and provision software-executor adapters for Tenkai apply."
 
+[lints]
+workspace = true
+
 [dependencies]
 tenkai = { path = "../..", version = "0.10.0-rc.1" }
 anyhow = "1"

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use super::{CatalogGraph, MemoryCatalogGraph, Partition, enqueue_memory_provider_event};
 use crate::change_stream::{ChangeEvent, ChangeEventKind};
@@ -93,17 +93,6 @@ impl MemoryCatalogGraph {
     /// [`crate::storage::CopyStoreFile`] adapter for in-process tests.
     pub fn copy_store_file(source: &Path, destination: &Path) -> anyhow::Result<()> {
         Self::restore(source, destination).map_err(anyhow::Error::from)
-    }
-
-    /// Open one path as both operational and backup ports.
-    pub fn open_ports(
-        path: impl AsRef<Path>,
-    ) -> anyhow::Result<(Arc<dyn OperationalStore>, Arc<dyn StoreBackup>)> {
-        let store = Arc::new(Self::open(path)?);
-        Ok((
-            Arc::clone(&store) as Arc<dyn OperationalStore>,
-            store as Arc<dyn StoreBackup>,
-        ))
     }
 
     /// Insert a raw grant-rule row, including ones this release cannot read.
@@ -379,7 +368,12 @@ impl OperationalStore for MemoryCatalogGraph {
             partition
                 .releases
                 .insert(release.id.clone(), release.clone());
-            super::log_memory_write(partition, &release.id, KIND_RELEASE);
+            super::log_memory_write(
+                partition,
+                &release.id,
+                KIND_RELEASE,
+                self.clock.now_millis(),
+            );
             Ok(())
         })
     }
@@ -448,7 +442,12 @@ impl OperationalStore for MemoryCatalogGraph {
             partition
                 .channels
                 .insert(channel.id.clone(), stored.clone());
-            super::log_memory_write(partition, &channel.id, KIND_CHANNEL);
+            super::log_memory_write(
+                partition,
+                &channel.id,
+                KIND_CHANNEL,
+                self.clock.now_millis(),
+            );
             Ok(stored)
         })
     }
@@ -477,7 +476,7 @@ impl OperationalStore for MemoryCatalogGraph {
                 });
             }
             if retirement_from_configuration_json(&environment.configuration_json).is_some() {
-                let now = crate::now_millis();
+                let now = self.clock.now_millis();
                 let active_claim = partition.runtime_claims.values().any(|claim| {
                     claim.environment_id == environment.id
                         && claim.expires_at > now
@@ -526,7 +525,7 @@ impl OperationalStore for MemoryCatalogGraph {
             partition
                 .environments
                 .insert(environment.id.clone(), stored.clone());
-            super::log_memory_write(partition, &environment.id, KIND_ENVIRONMENT);
+            super::log_memory_write(partition, &environment.id, KIND_ENVIRONMENT, self.clock.now_millis());
             Ok(stored)
         })
     }
@@ -594,7 +593,7 @@ impl OperationalStore for MemoryCatalogGraph {
                 });
             }
             partition.plans.insert(plan.id.clone(), plan.clone());
-            super::log_memory_write(partition, &plan.id, KIND_PLAN);
+            super::log_memory_write(partition, &plan.id, KIND_PLAN, self.clock.now_millis());
             Ok(())
         })
     }
@@ -631,7 +630,7 @@ impl OperationalStore for MemoryCatalogGraph {
                 &current.environment_id,
                 owner,
                 generation,
-                crate::now_millis(),
+                self.clock.now_millis(),
             )?;
             if !current.status.allows(status) {
                 return Err(StoreError::InvalidPlanTransition {
@@ -644,7 +643,7 @@ impl OperationalStore for MemoryCatalogGraph {
             stored.status = status;
             stored.status_detail = detail.into();
             partition.plans.insert(id.into(), stored.clone());
-            super::log_memory_write(partition, id, KIND_PLAN);
+            super::log_memory_write(partition, id, KIND_PLAN, self.clock.now_millis());
             Ok(stored)
         })
     }
@@ -721,7 +720,7 @@ impl OperationalStore for MemoryCatalogGraph {
                 &receipt.environment_id,
                 owner,
                 receipt.lease_generation,
-                crate::now_millis(),
+                self.clock.now_millis(),
             )?;
             partition
                 .receipts
@@ -778,7 +777,7 @@ impl OperationalStore for MemoryCatalogGraph {
                 &rollback.environment_id,
                 owner,
                 rollback.lease_generation,
-                crate::now_millis(),
+                self.clock.now_millis(),
             )?;
             if rollback.status != RollbackStatus::Pending {
                 return Err(StoreError::InvalidRollbackTransition {
@@ -818,7 +817,7 @@ impl OperationalStore for MemoryCatalogGraph {
                 &current.environment_id,
                 owner,
                 generation,
-                crate::now_millis(),
+                self.clock.now_millis(),
             )?;
             if !current.status.allows(status) {
                 return Err(StoreError::InvalidRollbackTransition {
@@ -1224,7 +1223,7 @@ impl OperationalStore for MemoryCatalogGraph {
             }
             partition.audit.push(AuditRecord {
                 id: request_id.into(),
-                occurred_at: crate::now_millis(),
+                occurred_at: self.clock.now_millis(),
                 principal: actor.into(),
                 operation: "development_fixture.imported".into(),
                 resource: fixture.map.fixture_digest.clone(),
@@ -1291,7 +1290,7 @@ impl OperationalStore for MemoryCatalogGraph {
                 .retain(|_, (id, _, _)| id != fixture_id);
             partition.audit.push(AuditRecord {
                 id: request_id.into(),
-                occurred_at: crate::now_millis(),
+                occurred_at: self.clock.now_millis(),
                 principal: actor.into(),
                 operation: "development_fixture.reset".into(),
                 resource: fixture_id.into(),
@@ -1383,7 +1382,7 @@ impl OperationalStore for MemoryCatalogGraph {
         expires_at: i64,
     ) -> Result<Option<RuntimeClaim>> {
         self.ops_mut(|partition| {
-            let now = crate::now_millis();
+            let now = self.clock.now_millis();
             if environment.is_empty() || plan_id.is_empty() || owner.is_empty() || expires_at <= now
             {
                 return Err(StoreError::InvalidData {
@@ -1817,7 +1816,7 @@ impl MemoryCatalogGraph {
         takeover: Option<(u64, &str)>,
     ) -> Result<LeaseRecord> {
         self.ops_mut(|partition| {
-            let now = crate::now_millis();
+            let now = self.clock.now_millis();
             if expires_at <= now {
                 return Err(StoreError::LeaseExpired {
                     environment: environment.into(),

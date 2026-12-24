@@ -89,7 +89,10 @@ pub fn assert_write_log(graph: &dyn CatalogGraph, tenant: Option<&str>) {
     // Pruning everything keeps sequences rising, so a cursor never rereads
     // or skips.
     graph
-        .prune_writes(tenant, crate::now_millis().saturating_add(1))
+        .prune_writes(
+            tenant,
+            crate::clock::Clock::system().now_millis().saturating_add(1),
+        )
         .unwrap();
     assert!(logged(graph, tenant, start).0.is_empty(), "pruned");
     graph.create(tenant, object).unwrap();

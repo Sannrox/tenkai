@@ -4,15 +4,19 @@
 //! observations. Process lifetime stays with the selected executor adapter.
 //! Retained snapshots cannot grant process-change authority.
 
+#![deny(clippy::disallowed_methods)]
+
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, bail};
+
+use crate::clock::Clock;
 
 use super::{
     INTAKE_PLANE, LIFECYCLE_PROTOCOL, LIFECYCLE_SCHEMA_VERSION, WorkerLifecycleSnapshot,
@@ -168,7 +172,7 @@ pub struct LivePoolAdmission<'a> {
     pub expected_generation: u64,
     pub previous_replicas: u32,
     pub drain_started_at_ms: Option<i64>,
-    pub now_ms: i64,
+    pub clock: &'a Clock,
     pub restart: bool,
 }
 
@@ -188,9 +192,10 @@ pub fn admit_live_pool(
         expected_generation,
         previous_replicas,
         drain_started_at_ms,
-        now_ms,
+        clock,
         restart,
     } = request;
+    let now_ms = clock.now_millis();
     let scope = WorkerLifecycleScope {
         product: spec.product.clone(),
         version: spec.version.clone(),
@@ -254,7 +259,7 @@ pub fn admit_live_pool(
         ));
     }
     if may_align(&decision, spec, &snapshots, restart) {
-        if align_replicas(port, spec, &scope, &snapshots, restart)? {
+        if align_replicas(port, spec, &scope, &snapshots, restart, clock)? {
             let wait = WorkerPoolDecision::WaitDrain;
             return Ok((
                 wait.clone(),
@@ -265,13 +270,13 @@ pub fn admit_live_pool(
         }
         let live = port.observe(&scope)?;
         let snapshots =
-            authorize_observations(spec, &live, expected_generation, crate::now_millis())?;
+            authorize_observations(spec, &live, expected_generation, clock.now_millis())?;
         let decision = reconcile(
             spec,
             &snapshots,
             previous_replicas.max(spec.replicas),
             None,
-            crate::now_millis(),
+            clock.now_millis(),
         )?;
         return Ok((
             decision.clone(),
@@ -349,11 +354,12 @@ fn align_replicas(
     scope: &WorkerLifecycleScope,
     observed: &[WorkerLifecycleSnapshot],
     restart: bool,
+    clock: &Clock,
 ) -> Result<bool> {
     let desired = replica_slots(spec.replicas);
     let stopping = workers_to_remove(spec, observed, restart);
     request_drains(port, scope, &stopping)?;
-    let deadline = Instant::now() + Duration::from_millis(spec.drain_timeout_ms.min(500));
+    let deadline = clock.instant() + Duration::from_millis(spec.drain_timeout_ms.min(500));
     let live = loop {
         let live = port.observe(scope)?;
         let blocked = stopping.iter().any(|snapshot| {
@@ -364,12 +370,12 @@ fn align_replicas(
                         || observation.snapshot.accepting_claims)
             })
         });
-        if !blocked || Instant::now() >= deadline {
+        if !blocked || clock.instant() >= deadline {
             break live;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        clock.sleep(Duration::from_millis(20));
     };
-    authorize_observations(spec, &live, scope.expected_generation, crate::now_millis())?;
+    authorize_observations(spec, &live, scope.expected_generation, clock.now_millis())?;
     if live.iter().any(|observation| {
         observation.source != LifecycleObservationSource::Live
             || observation.snapshot.state == "fence_lost"
@@ -401,7 +407,7 @@ fn align_replicas(
         }
     }
     let live = port.observe(scope)?;
-    authorize_observations(spec, &live, scope.expected_generation, crate::now_millis())?;
+    authorize_observations(spec, &live, scope.expected_generation, clock.now_millis())?;
     let present: Vec<String> = live
         .iter()
         .filter(|observation| {
@@ -504,7 +510,9 @@ impl WorkerLifecyclePort for FakeWorkerLifecycle {
             .filter(|snapshot| snapshot.product == request.product)
             .map(|snapshot| LiveWorkerObservation {
                 snapshot: snapshot.clone(),
-                observed_at_ms: inner.observed_at_ms.unwrap_or_else(crate::now_millis),
+                observed_at_ms: inner
+                    .observed_at_ms
+                    .unwrap_or_else(|| Clock::system().now_millis()),
                 fencing_generation: inner
                     .stale_generation
                     .unwrap_or(request.expected_generation),
@@ -557,7 +565,9 @@ impl WorkerLifecyclePort for FakeWorkerLifecycle {
             .insert(request.worker_id.clone(), snapshot.clone());
         Ok(LiveWorkerObservation {
             snapshot,
-            observed_at_ms: inner.observed_at_ms.unwrap_or_else(crate::now_millis),
+            observed_at_ms: inner
+                .observed_at_ms
+                .unwrap_or_else(|| Clock::system().now_millis()),
             fencing_generation: inner
                 .stale_generation
                 .unwrap_or(request.scope.expected_generation),
@@ -980,9 +990,11 @@ fn terminate_pidfile(pid_path: &Path) {
     unsafe {
         libc::kill(pid, libc::SIGTERM);
     }
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_millis(200) && process_is_alive(pid_path) {
-        std::thread::sleep(Duration::from_millis(20));
+    // The kernel ends the process in real time, whatever clock admission uses.
+    let clock = Clock::system();
+    let started = clock.instant();
+    while clock.since(started) < Duration::from_millis(200) && process_is_alive(pid_path) {
+        clock.sleep(Duration::from_millis(20));
     }
     if process_is_alive(pid_path) {
         unsafe {
@@ -992,12 +1004,14 @@ fn terminate_pidfile(pid_path: &Path) {
 }
 
 fn wait_for_path(path: &Path, timeout: Duration) -> Result<()> {
-    let started = Instant::now();
-    while started.elapsed() < timeout {
+    // The worker process publishes in real time, whatever clock admission uses.
+    let clock = Clock::system();
+    let started = clock.instant();
+    while clock.since(started) < timeout {
         if path.exists() {
             return Ok(());
         }
-        std::thread::sleep(Duration::from_millis(20));
+        clock.sleep(Duration::from_millis(20));
     }
     bail!(
         "worker process did not publish a live observation at {}",

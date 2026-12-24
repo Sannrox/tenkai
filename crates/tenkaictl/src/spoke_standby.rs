@@ -1,5 +1,5 @@
 use anyhow::Result;
-use tenkai::spoke_standby;
+use tenkai::{clock::Clock, spoke_standby};
 
 use crate::args::SpokeStandbyCommand;
 
@@ -34,6 +34,7 @@ pub(crate) fn run(command: &SpokeStandbyCommand) -> Result<()> {
                 lease_dir,
                 signing_key,
                 tenkai_sqlite::open_spoke,
+                &Clock::system(),
             )?;
             println!(
                 "promoted {} generation {} (fenced {})",
@@ -53,6 +54,7 @@ pub(crate) fn run(command: &SpokeStandbyCommand) -> Result<()> {
                 signing_key,
                 tenkai_sqlite::open_spoke,
                 tenkai_sqlite::copy_store_file,
+                &Clock::system(),
             )?;
             if let Some(path) = out {
                 spoke_standby::write_evidence(path, &evidence.evidence)?;

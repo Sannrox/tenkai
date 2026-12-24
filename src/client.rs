@@ -75,6 +75,7 @@ pub struct Ctx {
     pub(crate) release_trust_roots: Option<std::path::PathBuf>,
     pub(crate) require_host_release_trust: bool,
     backend: Backend,
+    clock: crate::clock::Clock,
     canary_schema_preflight: Arc<OnceCell<()>>,
     outcome_inspection_enabled: bool,
     plan_kind_list: Arc<PlanKindListTick>,

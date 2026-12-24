@@ -6,6 +6,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 description = "Customer-key release document and PKCS#11/KMIP key-provider adapters shared by Tenkai and the products it delivers."
 
+[lints]
+workspace = true
+
 [dependencies]
 envelope-keys = "1"
 serde = { version = "1", default-features = false, features = ["derive", "std"] }

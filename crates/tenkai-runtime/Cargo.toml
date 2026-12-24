@@ -6,6 +6,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 description = "Pull-only environment runtime and process-fence hosts for Tenkai."
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "tenkai-runtime"
 path = "src/bin/tenkai-runtime.rs"

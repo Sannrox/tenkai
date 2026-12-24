@@ -119,7 +119,7 @@ fn live_process_replaces_release_a_with_b_and_recovers_from_retained_files() {
         expected_generation: 1,
         previous_replicas: 1,
         drain_started_at_ms: None,
-        now_ms: tenkai::now_millis(),
+        clock: &tenkai::clock::Clock::system(),
         restart: false,
     })
     .unwrap();
@@ -200,7 +200,7 @@ fn busy_live_process_drains_and_lost_fence_cannot_complete_replacement() {
         expected_generation: 1,
         previous_replicas: 1,
         drain_started_at_ms: None,
-        now_ms: tenkai::now_millis(),
+        clock: &tenkai::clock::Clock::system(),
         restart: false,
     })
     .unwrap();
@@ -222,7 +222,7 @@ fn busy_live_process_drains_and_lost_fence_cannot_complete_replacement() {
         expected_generation: 1,
         previous_replicas: 1,
         drain_started_at_ms: None,
-        now_ms: tenkai::now_millis(),
+        clock: &tenkai::clock::Clock::system(),
         restart: false,
     })
     .unwrap();
@@ -322,7 +322,7 @@ fn dead_worker_from_an_older_generation_restarts_under_the_current_one() {
         expected_generation: 2,
         previous_replicas: 1,
         drain_started_at_ms: None,
-        now_ms: tenkai::now_millis(),
+        clock: &tenkai::clock::Clock::system(),
         restart: false,
     })
     .unwrap();

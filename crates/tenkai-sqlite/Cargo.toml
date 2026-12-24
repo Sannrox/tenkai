@@ -6,6 +6,9 @@ rust-version = "1.96.1"
 license = "Apache-2.0"
 description = "SQLite operational and catalog adapter for community Tenkai hosts."
 
+[lints]
+workspace = true
+
 [dependencies]
 tenkai = { path = "../..", version = "0.10.0-rc.1" }
 anyhow = "1"

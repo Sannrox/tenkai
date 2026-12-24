@@ -13,6 +13,8 @@
 //! keep the last good release while the spoke is down; new plans, applies and
 //! rollbacks pause. Product `high_availability` is not claimed.
 
+#![deny(clippy::disallowed_methods)]
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +26,7 @@ use ed25519_dalek::VerifyingKey;
 use fencing_lease::{Fence, FencingToken, refuse_older, require_auto_promote};
 use serde::{Deserialize, Serialize};
 
+use crate::clock::Clock;
 use crate::storage::{
     CopyStoreFile, EnvironmentRecord, LeaseRecord, OperationalStore, PlanRecord, PlanStatus,
     ReceiptRecord, StoreBackup,
@@ -172,6 +175,7 @@ impl SpokeNode {
         files: Arc<dyn StoreBackup>,
         ttl: Duration,
         runtime: Arc<Mutex<Fence>>,
+        clock: Clock,
     ) -> Result<Self> {
         if holder.trim().is_empty() || environment.trim().is_empty() {
             bail!("spoke holder and environment must not be empty");
@@ -182,13 +186,17 @@ impl SpokeNode {
             store,
             files,
             ttl,
-            role: WriterFence::default(),
+            role: WriterFence::new(clock),
             runtime,
         })
     }
 
     pub fn holder(&self) -> &str {
         &self.holder
+    }
+
+    fn clock(&self) -> &Clock {
+        self.role.clock()
     }
 
     pub fn store(&self) -> &dyn OperationalStore {
@@ -213,7 +221,7 @@ impl SpokeNode {
 
     /// Become the writer. Fails while another holder's lease is unexpired.
     pub fn acquire(&mut self) -> Result<u64> {
-        let requested = Instant::now();
+        let requested = self.clock().instant();
         let lease = self
             .store
             .acquire_lease(&self.environment, &self.holder, self.expires_at())?;
@@ -222,7 +230,7 @@ impl SpokeNode {
 
     fn expires_at(&self) -> i64 {
         let ttl_ms = i64::try_from(self.ttl.as_millis()).unwrap_or(i64::MAX);
-        crate::now_millis().saturating_add(ttl_ms)
+        self.clock().now_millis().saturating_add(ttl_ms)
     }
 
     /// Admit the lease generation to the runtime fence and act as writer
@@ -266,7 +274,7 @@ impl SpokeNode {
                 holder: self.holder.clone(),
                 fenced_generation: fenced,
                 generation: (fenced + 1).max(min_generation),
-                at_ms: crate::now_millis(),
+                at_ms: self.clock().now_millis(),
             },
             &signer,
         )
@@ -277,7 +285,7 @@ impl SpokeNode {
     pub fn lapsed_generation(&self) -> Result<u64> {
         let current = self.store.current_lease(&self.environment)?;
         if let Some(lease) = &current
-            && lease.expires_at > crate::now_millis()
+            && lease.expires_at > self.clock().now_millis()
         {
             bail!(
                 "spoke lease for {} is held by {} until {}; promotion waits for it to lapse",
@@ -292,7 +300,7 @@ impl SpokeNode {
     /// Take over the lease at exactly the signed generation, storing the
     /// signed statement in the same transaction, and lead.
     pub fn commit_promotion(&mut self, evidence: &SignedPromotion) -> Result<()> {
-        let requested = Instant::now();
+        let requested = self.clock().instant();
         let lease = self.store.takeover_expired_lease(
             &self.environment,
             &self.holder,
@@ -680,8 +688,9 @@ pub fn drill(
     seed_path: &Path,
     open: impl Fn(&Path) -> Result<OpenPorts>,
     restore: CopyStoreFile,
+    clock: &Clock,
 ) -> Result<SignedDrill> {
-    drill_after(profile, seed_path, Duration::ZERO, &open, restore)
+    drill_after(profile, seed_path, Duration::ZERO, &open, restore, clock)
 }
 
 /// The drill, waiting `before_first_apply` between acquiring and the first
@@ -692,6 +701,7 @@ fn drill_after(
     before_first_apply: Duration,
     open: &dyn Fn(&Path) -> Result<OpenPorts>,
     restore: CopyStoreFile,
+    clock: &Clock,
 ) -> Result<SignedDrill> {
     profile.validate()?;
     if profile.members != 2 {
@@ -710,9 +720,10 @@ fn drill_after(
         writer_files,
         LEASE_TTL,
         Arc::clone(&runtime),
+        clock.clone(),
     )?;
     writer.acquire()?;
-    std::thread::sleep(before_first_apply);
+    clock.sleep(before_first_apply);
     match writer.apply(&drill_step("apply-1", "edge@1.0.0"))? {
         ApplyOutcome::Applied { generation: 1 } => {}
         other => bail!("expected first apply at generation 1, got {other:?}"),
@@ -721,7 +732,7 @@ fn drill_after(
     // Renew the still-live lease (same holder, same generation) to the short
     // drill lifetime; every wait below is timed from this renewal.
     writer.ttl = DRILL_LEASE_TTL;
-    let renewed = Instant::now();
+    let renewed = clock.instant();
     if writer.acquire()? != 1 {
         bail!("renewing the writer's lease must keep generation 1");
     }
@@ -730,7 +741,7 @@ fn drill_after(
 
     // Egress blocked: neither spoke can reach the hub. Workloads hold.
     writer.kill();
-    let killed_at = Instant::now();
+    let killed_at = clock.instant();
     let workloads_held = writer.apply(&drill_step("apply-2", "edge@1.1.0"))?
         == ApplyOutcome::Paused
         && writer.store().get_receipt("apply-2")?.is_none();
@@ -751,17 +762,17 @@ fn drill_after(
         standby_files,
         LEASE_TTL,
         Arc::clone(&runtime),
+        clock.clone(),
     )?;
-    if renewed.elapsed() + DRILL_LIVE_MARGIN < DRILL_LEASE_TTL
+    if clock.since(renewed) + DRILL_LIVE_MARGIN < DRILL_LEASE_TTL
         && standby.prepare_promotion(seed_path, 0).is_ok()
     {
         bail!("promotion must wait for the old writer's lease to lapse");
     }
-    std::thread::sleep(
-        DRILL_LEASE_TTL.saturating_sub(renewed.elapsed()) + Duration::from_millis(20),
-    );
+    clock.sleep(DRILL_LEASE_TTL.saturating_sub(clock.since(renewed)) + Duration::from_millis(20));
     let promotion = standby.promote(seed_path, 0)?;
-    let interruption_window_ms = u64::try_from(killed_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let interruption_window_ms =
+        u64::try_from(clock.since(killed_at).as_millis()).unwrap_or(u64::MAX);
     if promotion.statement.fenced_generation != 1 || promotion.statement.generation != 2 {
         bail!(
             "promotion must fence generation 1 and issue 2, got {} -> {}",
@@ -825,6 +836,7 @@ fn claim_promotion_generation(
     lock_dir: &Path,
     holder: &str,
     recorded: u64,
+    clock: &Clock,
 ) -> Result<(SharedClaim, u64)> {
     use fencing_lease::LeaseStore as _;
     let locks = fencing_lease::FileStore::new(lock_dir).map_err(|err| anyhow::anyhow!("{err}"))?;
@@ -834,7 +846,7 @@ fn claim_promotion_generation(
             &fencing_lease::LeaseName::new("spoke").map_err(|err| anyhow::anyhow!("{err}"))?,
             &fencing_lease::HolderId::new(claimant).map_err(|err| anyhow::anyhow!("{err}"))?,
             LEASE_TTL,
-            u64::try_from(crate::now_millis()).unwrap_or_default(),
+            u64::try_from(clock.now_millis()).unwrap_or_default(),
         )
         .map_err(|err| anyhow::anyhow!("shared spoke lock: {err}"))?;
     let epoch = lease.token.get();
@@ -851,7 +863,15 @@ fn claim_promotion_generation(
         recorded.saturating_add(1) < ceiling,
         "restored spoke store generation {recorded} is past shared lock epoch {epoch}"
     );
-    Ok((SharedClaim { locks, lease }, floor.max(recorded + 1)))
+    let clock = clock.clone();
+    Ok((
+        SharedClaim {
+            locks,
+            lease,
+            clock,
+        },
+        floor.max(recorded + 1),
+    ))
 }
 
 /// `<store>.promotion.json`, appended to the full file name so the evidence
@@ -866,6 +886,7 @@ fn promotion_path(store_path: &Path) -> std::path::PathBuf {
 struct SharedClaim {
     locks: fencing_lease::FileStore,
     lease: fencing_lease::Lease,
+    clock: Clock,
 }
 
 impl SharedClaim {
@@ -878,7 +899,7 @@ impl SharedClaim {
             .renew(
                 &self.lease,
                 LEASE_TTL,
-                u64::try_from(crate::now_millis()).unwrap_or_default(),
+                u64::try_from(self.clock.now_millis()).unwrap_or_default(),
             )
             .map_err(|err| anyhow::anyhow!("shared spoke lock lapsed or was superseded: {err}"))?;
         Ok(())
@@ -900,6 +921,10 @@ impl SharedClaim {
 /// every member, or generations can repeat) serializes promotions and issues
 /// each one's epoch. Its fencing token keeps the generation rising across
 /// restores and copies, so site runtimes refuse every earlier writer.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one caller names every input once; a request struct would only repeat them"
+)]
 pub fn promote_on_disk(
     profile: &SpokeStandbyProfile,
     holder: &str,
@@ -908,6 +933,7 @@ pub fn promote_on_disk(
     lock_dir: &Path,
     seed_path: &Path,
     open: impl Fn(&Path) -> Result<OpenPorts>,
+    clock: &Clock,
 ) -> Result<SignedPromotion> {
     profile.validate()?;
     anyhow::ensure!(
@@ -917,12 +943,21 @@ pub fn promote_on_disk(
     );
     let (store, files) = open(store_path)?;
     let runtime = Arc::new(Mutex::new(Fence::empty()));
-    let mut node = SpokeNode::new(holder, environment, store, files, LEASE_TTL, runtime)?;
+    let mut node = SpokeNode::new(
+        holder,
+        environment,
+        store,
+        files,
+        LEASE_TTL,
+        runtime,
+        clock.clone(),
+    )?;
     // Refuse a live lease before claiming, so a refused attempt does not
     // spend an epoch. A rerun after a crash is refused the same way until
     // the lease lapses, then promotes afresh at a later epoch.
     let recorded = node.lapsed_generation()?;
-    let (mut claim, min_generation) = claim_promotion_generation(lock_dir, holder, recorded)?;
+    let (mut claim, min_generation) =
+        claim_promotion_generation(lock_dir, holder, recorded, clock)?;
     let evidence = node.prepare_promotion(seed_path, min_generation)?;
     // A stalled promotion must not commit, or report success, once a later
     // epoch may have promoted another copy. Runtimes fence it either way:
@@ -981,24 +1016,34 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::PathBuf;
 
-    fn open_memory(path: &Path) -> Result<(Arc<dyn OperationalStore>, Arc<dyn StoreBackup>)> {
-        MemoryCatalogGraph::open_ports(path)
+    const TTL: Duration = Duration::from_secs(15);
+
+    fn clock() -> Clock {
+        Clock::manual(1_000_000)
     }
 
-    fn seeded(path: &Path) -> Result<(Arc<dyn OperationalStore>, Arc<dyn StoreBackup>)> {
-        drill_store(path, &open_memory)
+    /// Opens stores that read `clock`, so a test advances the store and the
+    /// spoke together.
+    fn open_memory(clock: &Clock) -> impl Fn(&Path) -> Result<OpenPorts> + use<> {
+        let clock = clock.clone();
+        move |path| {
+            let store = Arc::new(MemoryCatalogGraph::open(path)?.with_clock(clock.clone()));
+            Ok((
+                Arc::clone(&store) as Arc<dyn OperationalStore>,
+                store as Arc<dyn StoreBackup>,
+            ))
+        }
     }
 
-    fn node(holder: &str, path: &Path, ttl: Duration, runtime: Arc<Mutex<Fence>>) -> SpokeNode {
-        let (store, files) = seeded(path).unwrap();
-        SpokeNode::new(holder, "site", store, files, ttl, runtime).unwrap()
+    fn node(holder: &str, path: &Path, runtime: Arc<Mutex<Fence>>, clock: &Clock) -> SpokeNode {
+        let (store, files) = drill_store(path, &open_memory(clock)).unwrap();
+        SpokeNode::new(holder, "site", store, files, TTL, runtime, clock.clone()).unwrap()
     }
 
     fn tmp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "tenkai-spoke-standby-{name}-{}-{}-{}",
+            "tenkai-spoke-standby-{name}-{}-{}",
             std::process::id(),
-            crate::now_millis(),
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -1061,12 +1106,14 @@ mod tests {
     #[test]
     fn two_node_drill_promotes_fences_and_holds_workloads() {
         let root = tmp_root("drill");
+        let clock = clock();
         let seed = write_seed(&root);
         let evidence = drill(
             &profile(),
             &seed,
-            open_memory,
+            open_memory(&clock),
             MemoryCatalogGraph::copy_store_file,
+            &clock,
         )
         .unwrap();
         assert_eq!(
@@ -1103,13 +1150,15 @@ mod tests {
     #[test]
     fn a_slow_first_apply_does_not_lapse_the_drill_writer() {
         let root = tmp_root("drill-slow");
+        let clock = clock();
         let seed = write_seed(&root);
         let evidence = drill_after(
             &profile(),
             &seed,
             DRILL_LEASE_TTL + Duration::from_millis(100),
-            &open_memory,
+            &open_memory(&clock),
             MemoryCatalogGraph::copy_store_file,
+            &clock,
         )
         .unwrap();
         assert_eq!(evidence.statement.fenced_generation, 1);
@@ -1152,16 +1201,14 @@ promotion = "manual"
         let root = tmp_root("takeover");
         let path = root.join("spoke.db");
         let runtime = Arc::new(Mutex::new(Fence::empty()));
-        let ttl = DRILL_LEASE_TTL;
-        let mut a = node("a", &path, ttl, Arc::clone(&runtime));
-        let (store, files) = open_memory(&path).unwrap();
-        let mut b = SpokeNode::new("b", "site", store, files, ttl, runtime).unwrap();
-        let acquired = Instant::now();
+        let clock = clock();
+        let mut a = node("a", &path, Arc::clone(&runtime), &clock);
+        let (store, files) = open_memory(&clock)(&path).unwrap();
+        let mut b = SpokeNode::new("b", "site", store, files, TTL, runtime, clock.clone()).unwrap();
         a.acquire().unwrap();
-        if acquired.elapsed() + DRILL_LIVE_MARGIN < ttl {
-            assert!(b.acquire().is_err(), "a live lease is not taken over");
-        }
-        std::thread::sleep(ttl.saturating_sub(acquired.elapsed()) + Duration::from_millis(20));
+        clock.advance(TTL - Duration::from_millis(1));
+        assert!(b.acquire().is_err(), "a live lease is not taken over");
+        clock.advance(Duration::from_millis(1));
         assert_eq!(b.acquire().unwrap(), 2);
         // A stalled past its lease: its role lapsed, and a write that slips
         // through with the old generation is refused by the store.
@@ -1189,12 +1236,7 @@ promotion = "manual"
     fn a_reused_receipt_id_for_another_step_is_a_conflict() {
         let root = tmp_root("receipt-id");
         let runtime = Arc::new(Mutex::new(Fence::empty()));
-        let mut a = node(
-            "a",
-            &root.join("spoke.db"),
-            Duration::from_secs(60),
-            runtime,
-        );
+        let mut a = node("a", &root.join("spoke.db"), runtime, &clock());
         a.acquire().unwrap();
         a.apply(&drill_step("apply-1", "edge@1.0.0")).unwrap();
         assert!(a.apply(&drill_step("apply-1", "edge@9.9.9")).is_err());
@@ -1207,15 +1249,12 @@ promotion = "manual"
         let seed = write_seed(&root);
         let store = root.join("spoke.db");
         let runtime = Arc::new(Mutex::new(Fence::empty()));
-        let mut a = node("a", &store, DRILL_LEASE_TTL, runtime);
-        let acquired = Instant::now();
+        let clock = clock();
+        let mut a = node("a", &store, runtime, &clock);
         a.acquire().unwrap();
-        if acquired.elapsed() + DRILL_LIVE_MARGIN < DRILL_LEASE_TTL {
-            assert!(a.promote(&seed, 0).is_err(), "renewal is not a promotion");
-        }
-        std::thread::sleep(
-            DRILL_LEASE_TTL.saturating_sub(acquired.elapsed()) + Duration::from_millis(20),
-        );
+        clock.advance(TTL - Duration::from_millis(1));
+        assert!(a.promote(&seed, 0).is_err(), "renewal is not a promotion");
+        clock.advance(Duration::from_millis(1));
         assert!(a.promote(&root.join("missing-seed"), 0).is_err());
         assert_eq!(a.recorded_generation().unwrap(), 1, "no key, no takeover");
         assert_eq!(a.promote(&seed, 0).unwrap().statement.generation, 2);
@@ -1225,13 +1264,14 @@ promotion = "manual"
     #[test]
     fn a_later_epoch_outranks_any_takeover_in_an_earlier_one() {
         let root = tmp_root("epoch");
+        let clock = clock();
         let locks = root.join("locks");
         std::fs::create_dir_all(&locks).unwrap();
-        let (mut claim, first) = claim_promotion_generation(&locks, "spoke-b", 1).unwrap();
+        let (mut claim, first) = claim_promotion_generation(&locks, "spoke-b", 1, &clock).unwrap();
         assert_eq!(first, 1 << EPOCH_SHIFT);
         claim.confirm().unwrap();
         assert!(
-            claim_promotion_generation(&locks, "spoke-b", 1).is_err(),
+            claim_promotion_generation(&locks, "spoke-b", 1, &clock).is_err(),
             "a live claim refuses even the same holder"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1240,13 +1280,14 @@ promotion = "manual"
     #[test]
     fn a_crash_after_takeover_keeps_the_signed_statement_in_the_store() {
         let root = tmp_root("interrupted");
+        let clock = clock();
         let seed = write_seed(&root);
         let restored = root.join("spoke-b.db");
         let mut node = node(
             "spoke-b",
             &restored,
-            LEASE_TTL,
             Arc::new(Mutex::new(Fence::empty())),
+            &clock,
         );
         // Crash after the takeover committed, before the file was written.
         let evidence = node.prepare_promotion(&seed, 0).unwrap();
@@ -1270,7 +1311,8 @@ promotion = "manual"
                 &restored,
                 &locks,
                 &seed,
-                open_memory,
+                open_memory(&clock),
+                &clock,
             );
             assert!(rerun.is_err(), "the live lease refuses {holder}");
         }
@@ -1280,16 +1322,17 @@ promotion = "manual"
     #[test]
     fn an_expired_promotion_is_not_republished_but_taken_over_again() {
         let root = tmp_root("expired-promotion");
+        let clock = clock();
         let seed = write_seed(&root);
         let restored = root.join("spoke-b.db");
         let mut node = node(
             "spoke-b",
             &restored,
-            Duration::from_millis(50),
             Arc::new(Mutex::new(Fence::empty())),
+            &clock,
         );
         node.promote(&seed, 0).unwrap();
-        std::thread::sleep(Duration::from_millis(80));
+        clock.advance(TTL);
         let again = promote_on_disk(
             &profile(),
             "spoke-b",
@@ -1297,7 +1340,8 @@ promotion = "manual"
             &restored,
             &root.join("locks"),
             &seed,
-            open_memory,
+            open_memory(&clock),
+            &clock,
         )
         .unwrap();
         assert_eq!(
@@ -1319,9 +1363,10 @@ promotion = "manual"
     #[test]
     fn a_later_copy_promotion_outranks_the_first_so_runtimes_fence_it() {
         let root = tmp_root("exclusive");
+        let clock = clock();
         let seed = write_seed(&root);
         let backup = root.join("shipped.db");
-        seeded(&backup).unwrap();
+        drill_store(&backup, &open_memory(&clock)).unwrap();
         let (b, c) = (root.join("spoke-b.db"), root.join("spoke-c.db"));
         MemoryCatalogGraph::restore(&backup, &b).unwrap();
         MemoryCatalogGraph::restore(&backup, &c).unwrap();
@@ -1330,10 +1375,28 @@ promotion = "manual"
             ..profile()
         };
         let locks = root.join("locks");
-        let first =
-            promote_on_disk(&profile, "spoke-b", "site", &b, &locks, &seed, open_memory).unwrap();
-        let second =
-            promote_on_disk(&profile, "spoke-c", "site", &c, &locks, &seed, open_memory).unwrap();
+        let first = promote_on_disk(
+            &profile,
+            "spoke-b",
+            "site",
+            &b,
+            &locks,
+            &seed,
+            open_memory(&clock),
+            &clock,
+        )
+        .unwrap();
+        let second = promote_on_disk(
+            &profile,
+            "spoke-c",
+            "site",
+            &c,
+            &locks,
+            &seed,
+            open_memory(&clock),
+            &clock,
+        )
+        .unwrap();
         assert!(second.statement.generation > first.statement.generation);
         let mut runtime = Fence::empty();
         runtime
@@ -1351,10 +1414,11 @@ promotion = "manual"
     #[test]
     fn on_disk_promote_takes_over_the_restored_lease_and_rolls_back_cleanly() {
         let root = tmp_root("promote");
+        let clock = clock();
         let seed = write_seed(&root);
         let live = root.join("spoke-a.db");
         let runtime = Arc::new(Mutex::new(Fence::empty()));
-        let mut writer = node("spoke-a", &live, Duration::from_millis(50), runtime);
+        let mut writer = node("spoke-a", &live, runtime, &clock);
         writer.acquire().unwrap();
         writer.apply(&drill_step("apply-1", "edge@1.0.0")).unwrap();
         let backup = root.join("shipped.db");
@@ -1367,7 +1431,7 @@ promotion = "manual"
         // Restart: restore the backup and promote once the lease lapsed.
         let restored = root.join("spoke-b.db");
         MemoryCatalogGraph::restore(&backup, &restored).unwrap();
-        std::thread::sleep(Duration::from_millis(70));
+        clock.advance(TTL);
         let evidence = promote_on_disk(
             &profile(),
             "spoke-b",
@@ -1375,7 +1439,8 @@ promotion = "manual"
             &restored,
             &root.join("locks"),
             &seed,
-            open_memory,
+            open_memory(&clock),
+            &clock,
         )
         .unwrap();
         // The convenience copy verifies to the statement that was signed.
@@ -1419,7 +1484,8 @@ promotion = "manual"
             &rolled_back,
             &root.join("locks"),
             &seed,
-            open_memory,
+            open_memory(&clock),
+            &clock,
         )
         .unwrap();
         assert!(repromoted.statement.generation > evidence.statement.generation);
@@ -1431,7 +1497,8 @@ promotion = "manual"
             &restored,
             &root.join("locks"),
             &seed,
-            open_memory,
+            open_memory(&clock),
+            &clock,
         );
         assert!(live_err.is_err());
         let _ = std::fs::remove_dir_all(&root);
