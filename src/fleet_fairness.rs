@@ -535,7 +535,8 @@ mod tests {
         assert!(status_is_plan_progress(
             &EnvironmentStatus::AwaitingApproval {
                 plan_id: "p".into(),
-                steps: 1
+                steps: 1,
+                reason: None,
             }
         ));
         assert!(status_is_plan_progress(&EnvironmentStatus::Applied {

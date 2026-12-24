@@ -743,6 +743,33 @@ impl ExecutionPolicy {
             local_development_reason: None,
         }
     }
+
+    /// Names the settings automatic approval needs and this host lacks.
+    fn missing_settings(&self) -> String {
+        let missing = [
+            (
+                "TENKAI_PLAN_APPROVAL_DIR",
+                self.approval_directory.is_none(),
+            ),
+            (
+                "TENKAI_PLAN_APPROVAL_TRUST_ROOTS",
+                self.trust_roots.is_none(),
+            ),
+        ];
+        let names: Vec<&str> = missing
+            .iter()
+            .filter_map(|(name, missing)| missing.then_some(*name))
+            .collect();
+        format!(
+            "automatic approval needs {} to be set where Tenkai runs",
+            names.join(" and ")
+        )
+    }
+}
+
+/// True when the live policy approves plans itself.
+pub(crate) fn policy_is_automatic(properties: &HashMap<String, String>) -> bool {
+    matches!(load_live_policy(properties), Ok(Some(policy)) if policy.mode == PolicyMode::Auto)
 }
 
 /// `Ok` is a verified human envelope. `Err` is a human envelope that cannot
@@ -808,6 +835,10 @@ pub(crate) async fn reused_auto_envelope_is_unexecutable(
     let Some(policy) = policy else {
         return false;
     };
+    // [`explain_plan_approval`] names an untrusted signer itself.
+    if !auto_signer_trusted(policy, plan, trust_roots) {
+        return false;
+    }
     let products: Vec<String> = plan.steps.iter().map(|step| step.product.clone()).collect();
     let criticality =
         crate::criticality_store::effective_for_targets(ctx, &plan.environment, &products)
@@ -992,7 +1023,7 @@ pub fn explain_plan_approval(
         },
         Decision::Auto { .. } if !execution.auto_signing => PlanApprovalView {
             source: "required".into(),
-            reason: Some("automatic approval is not configured on this host".into()),
+            reason: Some(execution.missing_settings()),
             policy_provider: recorded_provider.map(str::to_string),
         },
         Decision::Auto { .. }
@@ -2315,7 +2346,10 @@ n = 2
         assert_eq!(unsigned_host.source, "required");
         assert_eq!(
             unsigned_host.reason.as_deref(),
-            Some("automatic approval is not configured on this host")
+            Some(
+                "automatic approval needs TENKAI_PLAN_APPROVAL_DIR and \
+                 TENKAI_PLAN_APPROVAL_TRUST_ROOTS to be set where Tenkai runs"
+            )
         );
         let untrusted = explain_plan_approval(
             Some(&policy),

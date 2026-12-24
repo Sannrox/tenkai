@@ -217,6 +217,13 @@ pub(crate) async fn run(
                 Some(&env),
                 &tenkai::delivery_hold::visible_freezes(ctx, &env, tenkai::now_millis()).await?,
             );
+            let refusal = tenkai::environment::automatic_approval_refusal(
+                ctx,
+                &env,
+                tenkai::approval_policy::ExecutionPolicy::from_host_env(),
+            )
+            .await?;
+            crate::output::print_approval_refusal(&env, refusal);
             crate::output::print_status_rows(&env, &rows);
         }
         Command::Recovery { command } => match command {

@@ -225,6 +225,7 @@ impl FixtureEnvironmentProjection {
                     steps: Vec::new(),
                     steps_truncated: false,
                     approval: None,
+                    superseded: false,
                 }
             }),
             maintenance: None,

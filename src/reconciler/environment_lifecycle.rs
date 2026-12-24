@@ -1,6 +1,6 @@
 //! Reconcile one Environment from Plan selection through execution outcome.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
@@ -346,6 +346,35 @@ async fn first_admissible_in(
     Ok((None, retired))
 }
 
+/// `plan` waits for a signature. Under an automatic policy the status says
+/// why the policy did not sign it, as environment inspect does.
+async fn awaiting_approval(
+    ctx: &mut Ctx,
+    properties: &HashMap<String, String>,
+    plan: &Plan,
+    policy: &Policy<'_>,
+) -> Result<EnvironmentStatus> {
+    let reason = if crate::approval_policy::policy_is_automatic(properties) {
+        let execution = crate::approval_policy::ExecutionPolicy {
+            skip_gates: policy.skip_gates,
+            auto_signing: policy.approval_directory.is_some()
+                && policy.approval_trust_roots.is_some(),
+            trust_roots: policy.approval_trust_roots.map(Path::to_path_buf),
+            approval_directory: policy.approval_directory.map(Path::to_path_buf),
+            local_development_reason: None,
+        };
+        let view = crate::environment::plan_approval_view(ctx, plan, properties, execution).await?;
+        view.reason.filter(|_| view.source == "required")
+    } else {
+        None
+    };
+    Ok(EnvironmentStatus::AwaitingApproval {
+        plan_id: plan.id.clone(),
+        steps: plan.steps.len(),
+        reason,
+    })
+}
+
 async fn execute(
     ctx: &mut Ctx,
     request: Request<'_>,
@@ -355,13 +384,13 @@ async fn execute(
     let plan_id = stored.id.clone();
     let steps = stored.steps.len();
     if approval_required {
+        let env_obj = crate::environment::environment(ctx, request.environment).await?;
         let (Some(directory), Some(roots)) = (
             request.policy.approval_directory,
             request.policy.approval_trust_roots,
         ) else {
-            return Ok(EnvironmentStatus::AwaitingApproval { plan_id, steps });
+            return awaiting_approval(ctx, &env_obj.properties, &stored, &request.policy).await;
         };
-        let env_obj = crate::environment::environment(ctx, request.environment).await?;
         let signals = crate::approval_policy::delivery_signals_for_plan(ctx, &stored).await?;
         let now = crate::now_millis();
         let products: Vec<String> = stored
@@ -382,7 +411,7 @@ async fn execute(
             criticality,
         )? {
             crate::approval_policy::AutoEnvelope::NeedsHuman => {
-                return Ok(EnvironmentStatus::AwaitingApproval { plan_id, steps });
+                return awaiting_approval(ctx, &env_obj.properties, &stored, &request.policy).await;
             }
             crate::approval_policy::AutoEnvelope::Signed(envelope) => {
                 return execute_authorized(

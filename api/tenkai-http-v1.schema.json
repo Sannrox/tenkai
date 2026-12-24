@@ -5115,6 +5115,10 @@
           "default": false,
           "description": "True when `step_count` exceeds the number of returned summaries.",
           "type": "boolean"
+        },
+        "superseded": {
+          "description": "True when the plan can no longer run, for example because its channel\nmoved on; reconcile plans anew. Omitted when false.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -5343,6 +5347,10 @@
         {
           "properties": {
             "plan_id": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why an automatic approval policy did not approve the plan (#1688).\nOmitted when the environment has no automatic policy.",
               "type": "string"
             },
             "state": {

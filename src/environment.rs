@@ -2062,6 +2062,20 @@ pub struct EnvironmentPlanSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(transform = crate::schema_contract::omitted_when_none)]
     pub approval: Option<crate::approval_policy::PlanApprovalView>,
+    /// True when the plan can no longer run, for example because its channel
+    /// moved on; reconcile plans anew. Omitted when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
+}
+
+impl EnvironmentPlanSummary {
+    /// The plan id and why it waits for a signature, while it does.
+    pub fn approval_refusal(self) -> Option<(String, String)> {
+        let approval = self.approval?;
+        let waits =
+            matches!(self.state.as_str(), "computed" | "blocked") && approval.source == "required";
+        (waits && !self.superseded).then_some((self.id, approval.reason?))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -4641,31 +4655,70 @@ async fn latest_plan_for_environment(
     let Some(plan) = crate::plan::latest_for_environment(ctx, env).await? else {
         return Ok(None);
     };
+    let approval = plan_approval_view(ctx, &plan, properties, execution).await?;
+    let superseded = crate::approval_policy::plan_awaiting_execution(&plan)
+        && !matches!(
+            crate::apply::classify_candidate(ctx, &plan).await,
+            Ok(crate::apply::CandidateAdmission::Admissible) | Err(_)
+        );
+    let mut summary = environment_plan_summary(plan)?;
+    summary.approval = Some(approval);
+    summary.superseded = superseded;
+    Ok(Some(summary))
+}
+
+/// Why `plan`, the latest of `env`, waits for a signature although the
+/// environment's policy approves plans automatically (#1688): the plan id and
+/// the reason. `None` when it does not wait or no automatic policy is set.
+pub async fn automatic_approval_refusal(
+    ctx: &mut Ctx,
+    env: &str,
+    execution: crate::approval_policy::ExecutionPolicy,
+) -> Result<Option<(String, String)>> {
+    let env_obj = environment(ctx, env).await?;
+    if !crate::approval_policy::policy_is_automatic(&env_obj.properties) {
+        return Ok(None);
+    }
+    Ok(
+        latest_plan_for_environment(ctx, env, &env_obj.properties, execution)
+            .await?
+            .and_then(|plan| plan.approval_refusal()),
+    )
+}
+
+/// Whether `plan` is approved, or why it still needs a signature.
+pub(crate) async fn plan_approval_view(
+    ctx: &mut Ctx,
+    plan: &Plan,
+    properties: &HashMap<String, String>,
+    execution: crate::approval_policy::ExecutionPolicy,
+) -> Result<crate::approval_policy::PlanApprovalView> {
     let recorded = crate::plan_approval::latest_for_plan(ctx, &plan.id).await?;
     let now = crate::now_millis();
     let inspected =
-        crate::approval_policy::inspect_approval_evidence(ctx, &plan, recorded, &execution, now)
+        crate::approval_policy::inspect_approval_evidence(ctx, plan, recorded, &execution, now)
             .await;
     let policy = crate::approval_policy::load_live_policy(properties);
-    let signals = crate::approval_policy::delivery_signals_for_plan(ctx, &plan).await?;
+    let signals = crate::approval_policy::delivery_signals_for_plan(ctx, plan).await?;
     let live_policy = policy.as_ref().ok().and_then(|value| value.as_ref());
     let products: Vec<String> = plan.steps.iter().map(|step| step.product.clone()).collect();
-    let plan_criticality = crate::criticality_store::effective_for_targets(ctx, env, &products)
-        .await?
-        .map(|level| level.as_str().to_owned());
-    let approval = if crate::approval_policy::plan_awaiting_execution(&plan)
-        && crate::approval_policy::development_bypass_current(&plan, &execution)
+    let plan_criticality =
+        crate::criticality_store::effective_for_targets(ctx, &plan.environment, &products)
+            .await?
+            .map(|level| level.as_str().to_owned());
+    let approval = if crate::approval_policy::plan_awaiting_execution(plan)
+        && crate::approval_policy::development_bypass_current(plan, &execution)
     {
         crate::approval_policy::explain_plan_approval(
             live_policy,
-            &plan,
+            plan,
             signals,
             inspected.evidence.as_ref(),
             now,
             execution,
             plan_criticality.as_deref(),
         )
-    } else if crate::approval_policy::plan_awaiting_execution(&plan) && policy.is_err() {
+    } else if crate::approval_policy::plan_awaiting_execution(plan) && policy.is_err() {
         // Before the pending-human check: an unreadable policy also blocks
         // human approvals (it may require a preflight), and is the cause.
         crate::approval_policy::PlanApprovalView {
@@ -4678,11 +4731,11 @@ async fn latest_plan_for_environment(
         }
     } else if inspected.blocked_human {
         crate::approval_policy::blocked_pending_human_view()
-    } else if crate::approval_policy::plan_awaiting_execution(&plan)
+    } else if crate::approval_policy::plan_awaiting_execution(plan)
         && crate::approval_policy::reused_auto_envelope_is_unexecutable(
             ctx,
             live_policy,
-            &plan,
+            plan,
             signals,
             &execution,
             now,
@@ -4697,7 +4750,7 @@ async fn latest_plan_for_environment(
     } else {
         crate::approval_policy::explain_plan_approval(
             live_policy,
-            &plan,
+            plan,
             signals,
             inspected.evidence.as_ref(),
             now,
@@ -4705,9 +4758,7 @@ async fn latest_plan_for_environment(
             plan_criticality.as_deref(),
         )
     };
-    let mut summary = environment_plan_summary(plan)?;
-    summary.approval = Some(approval);
-    Ok(Some(summary))
+    Ok(approval)
 }
 
 pub(crate) fn environment_plan_summary(plan: Plan) -> Result<EnvironmentPlanSummary> {
@@ -4766,6 +4817,7 @@ fn summarize_environment_plan(plan: Plan, cap_steps: bool) -> Result<Environment
         steps_truncated: steps.len() < step_count,
         steps,
         approval: None,
+        superseded: false,
     })
 }
 
