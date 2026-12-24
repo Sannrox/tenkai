@@ -4,7 +4,6 @@ use super::ClientError;
 use crate::storage::StoreError;
 
 mod action_lifecycle;
-mod fencing_properties;
 mod helper_units;
 mod lease_lifecycle;
 mod object_lifecycle;

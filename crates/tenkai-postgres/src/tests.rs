@@ -398,6 +398,8 @@ mod live_hub_fleet;
 #[cfg(feature = "postgres")]
 mod live_isolation;
 #[cfg(feature = "postgres")]
+mod live_lease_fencing;
+#[cfg(feature = "postgres")]
 mod live_outcome_due;
 #[cfg(feature = "postgres")]
 mod live_property_lookup;

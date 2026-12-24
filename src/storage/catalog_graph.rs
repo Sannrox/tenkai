@@ -1798,6 +1798,8 @@ fn record_memory_changes(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod lease_fencing_contract;
 mod memory_objects;
 mod memory_operational;
 #[cfg(any(test, feature = "test-support"))]
@@ -1921,6 +1923,25 @@ mod tests {
     #[test]
     fn memory_catalog_logs_every_write() {
         write_log_contract::assert_write_log(&MemoryCatalogGraph::new(), Some("tenant-a"));
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn memory_catalog_refuses_every_older_lease(
+            history in proptest::collection::vec(
+                proptest::sample::select(lease_fencing_contract::LeaseOp::choices()),
+                1..24,
+            )
+        ) {
+            lease_fencing_contract::check_lease_fencing(
+                &MemoryCatalogGraph::new(),
+                Some("tenant-a"),
+                &history,
+            )
+            .map_err(proptest::prelude::TestCaseError::fail)?;
+        }
     }
 
     #[test]

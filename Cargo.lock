@@ -3227,6 +3227,7 @@ version = "0.10.0-rc.1"
 dependencies = [
  "anyhow",
  "postgres",
+ "proptest",
  "prost",
  "rustls",
  "rustls-native-certs",
@@ -3284,6 +3285,7 @@ name = "tenkai-sqlite"
 version = "0.10.0-rc.1"
 dependencies = [
  "anyhow",
+ "proptest",
  "prost",
  "rusqlite",
  "serde",
