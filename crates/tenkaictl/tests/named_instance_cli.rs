@@ -185,3 +185,49 @@ fn remote_adopt_and_reconcile_address_a_named_instance() {
         "{status}"
     );
 }
+
+/// A failed install that was cleaned up leaves no deployment and no health,
+/// so `status` prints why it is missing (#1679).
+#[test]
+fn status_explains_a_failed_install_that_was_cleaned_up() {
+    let cli = drill("tenkai-failed-install-status");
+    let dir = cli.root.join("broken");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("tenkai.toml");
+    fs::write(
+        &manifest,
+        "[product]\nname = \"broken\"\nversion = \"1.0.0\"\n[deploy]\ninstall = \"exit 7\"\nuninstall = \"true\"\n",
+    )
+    .unwrap();
+    cli.ok(&[
+        "publish",
+        manifest.to_str().unwrap(),
+        "--allow-unsigned-development",
+    ]);
+    cli.ok(&["promote", "broken@1.0.0", "stable"]);
+    cli.ok(&["env", "subscribe", "local", "broken=stable"]);
+
+    const HELD: &str = "automatic retry held; create and approve an explicit plan to retry";
+    let untried = cli.ok(&["status", "--env", "local"]);
+    assert!(!untried.contains(HELD), "{untried}");
+
+    let plan = common::plan_id_from(&cli.ok(&["plan", "--env", "local"]));
+    cli.fail(&[&["apply", &plan], &BYPASS[..]].concat());
+
+    let status = cli.ok(&["status", "--env", "local"]);
+    let lines: Vec<_> = status.lines().collect();
+    let row = lines
+        .iter()
+        .position(|line| line.starts_with("broken "))
+        .unwrap_or_else(|| panic!("{status}"));
+    assert!(lines[row].contains("missing"), "{status}");
+    assert!(
+        lines[row + 1].starts_with("  target failed") && lines[row + 1].ends_with(HELD),
+        "{status}"
+    );
+    // No other product claims a failure of its own.
+    assert_eq!(status.matches(HELD).count(), 1, "{status}");
+
+    let remote = remote::Remote::start(&cli, TOKEN);
+    assert_eq!(remote.ok(&["status", "--env", "local"]), status);
+}
