@@ -1824,6 +1824,11 @@ impl ManagementOperations {
         let actor = &context.audit_principal();
         self.audit(actor, "catalog.publish.requested")?;
         let mut ctx = self.catalog_ctx(&context)?;
+        // Promotion needs this schema. A release is immutable, so refuse it
+        // here instead of leaving one that cannot reach a channel (#1707).
+        crate::ontology::require_canary_schema(&mut ctx)
+            .await
+            .map_err(map_catalog_error)?;
         let published = crate::catalog::publish_with_result(
             &mut ctx,
             &files.manifest,
