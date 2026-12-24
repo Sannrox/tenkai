@@ -2096,10 +2096,22 @@ fn runner_ca_from_env() -> Result<Option<Arc<tenkai::runner_ca::RunnerCa>>> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/support/credential_arguments.rs"]
+mod credential_arguments;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use base64::Engine as _;
     use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn no_argument_takes_a_credential_value() {
+        assert_eq!(
+            crate::credential_arguments::credential_values(&Cli::command()),
+            [] as [&str; 0]
+        );
+    }
 
     /// A host still configured for the removed outcome or feedback export
     /// refuses to start, naming what to unset (#1580).

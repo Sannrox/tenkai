@@ -207,3 +207,20 @@ fn env_inventory_enabled() -> bool {
         Err(_) => true,
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/support/credential_arguments.rs"]
+mod credential_arguments;
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory as _;
+
+    #[test]
+    fn no_argument_takes_a_credential_value() {
+        assert_eq!(
+            crate::credential_arguments::credential_values(&super::Cli::command()),
+            [] as [&str; 0]
+        );
+    }
+}
