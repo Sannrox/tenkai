@@ -339,6 +339,65 @@ fn dead_worker_from_an_older_generation_restarts_under_the_current_one() {
     .unwrap();
 }
 
+/// #1659: a live worker whose generation file is unusable is never rebound,
+/// so a stale controller cannot take it over after a crash.
+#[test]
+fn rebind_refuses_a_live_worker_without_a_readable_generation() {
+    let root = TestRoot::new("tenkai-worker-live-torn");
+    let port = LocalProcessWorkerLifecycle::new(root.0.join("runtime"), fixture_bin());
+    port.start_replica(&WorkerReplicaRequest {
+        scope: scope("1.0.0", 5),
+        worker_id: "w1".into(),
+        version: "1.0.0".into(),
+    })
+    .unwrap();
+    let file = worker_files(&root).join("w1.generation");
+    for content in [Some(""), Some("5x"), None] {
+        match content {
+            Some(content) => std::fs::write(&file, content).unwrap(),
+            None => std::fs::remove_file(&file).unwrap(),
+        }
+        let refused = port.bind_fence(&scope("1.0.0", 4)).unwrap_err().to_string();
+        assert!(
+            refused.contains("no recorded fencing generation") && refused.contains("w1"),
+            "{refused}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), content);
+    }
+}
+
+/// #1659: racing rebinds leave the highest generation on record. Several
+/// rounds, since one race rarely lands between another's check and write.
+#[test]
+fn racing_rebinds_keep_the_highest_generation() {
+    const ROUNDS: u64 = 25;
+    const RACERS: u64 = 8;
+    let root = TestRoot::new("tenkai-worker-live-race");
+    let port = LocalProcessWorkerLifecycle::new(root.0.join("runtime"), fixture_bin());
+    port.start_replica(&WorkerReplicaRequest {
+        scope: scope("1.0.0", 1),
+        worker_id: "w1".into(),
+        version: "1.0.0".into(),
+    })
+    .unwrap();
+    for round in 0..ROUNDS {
+        let highest = 1 + (round + 1) * RACERS;
+        let start = std::sync::Barrier::new(RACERS as usize);
+        std::thread::scope(|threads| {
+            for generation in highest - RACERS + 1..=highest {
+                let (port, start) = (&port, &start);
+                threads.spawn(move || {
+                    start.wait();
+                    // An older request is refused once a newer one is recorded.
+                    let bound = port.bind_fence(&scope("1.0.0", generation));
+                    assert!(bound.is_ok() || generation < highest, "{bound:?}");
+                });
+            }
+        });
+        assert_eq!(recorded_generation(&root, "w1"), highest);
+    }
+}
+
 /// A slot recorded under a newer generation still refuses an older
 /// controller, dead process or not.
 #[test]
