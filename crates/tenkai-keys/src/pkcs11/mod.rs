@@ -670,9 +670,10 @@ pub fn software_token_module() -> Option<PathBuf> {
         .find(|path| path.exists())
 }
 
-/// User PIN of every token in the software-token pool.
+/// User PIN of every token in the software-token pool. Not hex, so a random
+/// key id or token label can never contain it.
 #[cfg(feature = "test-support")]
-pub const TEST_USER_PIN: &str = "1234";
+pub const TEST_USER_PIN: &str = "test-user-pin";
 #[cfg(feature = "test-support")]
 const TEST_SO_PIN: &str = "1234";
 
