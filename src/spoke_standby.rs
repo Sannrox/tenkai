@@ -912,6 +912,28 @@ impl SharedClaim {
     }
 }
 
+/// The stored id of `environment`, given as its registered name or as the id
+/// itself. A catalog row wins over a legacy row keyed by the bare name.
+fn stored_environment_id(store: &dyn OperationalStore, environment: &str) -> Result<String> {
+    let active = store.list_active_environment_ids()?;
+    let catalog_id = crate::ontology::env_id(environment);
+    if let Some(id) = [catalog_id.as_str(), environment]
+        .into_iter()
+        .find(|id| active.iter().any(|known| known == id))
+    {
+        return Ok(id.to_owned());
+    }
+    let prefix = crate::ontology::env_id("");
+    let names: Vec<_> = active
+        .iter()
+        .map(|id| id.strip_prefix(&prefix).unwrap_or(id).to_owned())
+        .collect();
+    bail!(
+        "{}",
+        crate::environment::unregistered_environment_message(environment, &names)
+    )
+}
+
 /// Promote `holder` on the restored operational store at `store_path` by
 /// taking over `environment`'s lease, and write the signed statement next
 /// to it. Fails while the old writer's lease is unexpired.
@@ -943,18 +965,20 @@ pub fn promote_on_disk(
     );
     let (store, files) = open(store_path)?;
     let runtime = Arc::new(Mutex::new(Fence::empty()));
+    let environment = stored_environment_id(&*store, environment)?;
     let mut node = SpokeNode::new(
         holder,
-        environment,
+        &environment,
         store,
         files,
         LEASE_TTL,
         runtime,
         clock.clone(),
     )?;
-    // Refuse a live lease before claiming, so a refused attempt does not
-    // spend an epoch. A rerun after a crash is refused the same way until
-    // the lease lapses, then promotes afresh at a later epoch.
+    // Refuse an unknown environment or a live lease before claiming, so a
+    // refused attempt does not spend an epoch. A rerun after a crash is
+    // refused the same way until the lease lapses, then promotes afresh at a
+    // later epoch.
     let recorded = node.lapsed_generation()?;
     let (mut claim, min_generation) =
         claim_promotion_generation(lock_dir, holder, recorded, clock)?;

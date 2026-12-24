@@ -1546,7 +1546,7 @@ pub async fn registered_environment_names(ctx: &mut Ctx) -> Result<Vec<String>> 
         .collect())
 }
 
-fn unregistered_environment_message(env: &str, registered: &[String]) -> String {
+pub(crate) fn unregistered_environment_message(env: &str, registered: &[String]) -> String {
     if registered.is_empty() {
         format!("environment {env} is not registered; the store has no environments")
     } else {
