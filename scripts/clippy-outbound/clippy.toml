@@ -1,0 +1,14 @@
+# Raw HTTP clients, refused in all library and binary code (#1661).
+# `scripts/validate-clippy.sh` runs a pass with only this list: the root
+# `clippy.toml` also lists raw time reads, which only some modules refuse.
+# Keep these entries in the root file too, so `#[expect]` holds in every pass.
+disallowed-methods = [
+  { path = "reqwest::Client::builder", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::Client::new", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::ClientBuilder::new", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::get", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::blocking::Client::builder", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  { path = "reqwest::blocking::Client::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  { path = "reqwest::blocking::ClientBuilder::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  { path = "reqwest::blocking::get", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+]

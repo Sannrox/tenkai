@@ -7,4 +7,14 @@ disallowed-methods = [
   { path = "std::time::Instant::now", reason = "read the injected tenkai::clock::Clock instead" },
   { path = "std::time::Instant::elapsed", reason = "reads the system clock; use tenkai::clock::Clock::since" },
   { path = "tenkai::now_millis", reason = "read the injected tenkai::clock::Clock instead" },
+  # Raw HTTP clients (#1661). Keep equal to scripts/clippy-outbound/clippy.toml,
+  # which refuses them in all library and binary code.
+  { path = "reqwest::Client::builder", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::Client::new", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::ClientBuilder::new", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::get", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
+  { path = "reqwest::blocking::Client::builder", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  { path = "reqwest::blocking::Client::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  { path = "reqwest::blocking::ClientBuilder::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  { path = "reqwest::blocking::get", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
 ]

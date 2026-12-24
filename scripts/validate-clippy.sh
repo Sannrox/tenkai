@@ -15,3 +15,9 @@ cargo clippy --workspace --lib --all-features --locked -- -D warnings \
   -D clippy::expect_used \
   -D clippy::panic \
   -D unsafe_code
+
+# Outbound HTTP clients are built through `tenkai::outbound_tls`, which applies
+# the operator's trust settings (#1661). Tests keep raw clients.
+CLIPPY_CONF_DIR="$ROOT/scripts/clippy-outbound" \
+  cargo clippy --workspace --lib --bins --all-features --locked -- -D warnings \
+  -D clippy::disallowed_methods

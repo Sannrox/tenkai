@@ -453,6 +453,10 @@ impl RuntimeClient {
                 .timeout(Duration::from_secs(10))
                 .identity(identity)
                 .build()?,
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the preconfigured rustls config already carries the outbound trust"
+            )]
             crate::runner_key::ClientAuth::Rustls(resolver) => {
                 let mut config = crate::outbound_tls::OutboundTrust::from_env()?
                     .rustls_client_config_with_auth(Some(resolver))?;
