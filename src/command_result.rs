@@ -107,6 +107,7 @@ pub const REFUSAL_DELIVERY_HOLD: &str = "delivery_hold";
 pub const REFUSAL_FAILED_TARGET: &str = "failed_target";
 pub const REFUSAL_MAINTENANCE: &str = "maintenance";
 pub const REFUSAL_DEPENDENCY_HOLD: &str = "dependency_hold";
+pub const REFUSAL_COMPATIBILITY: &str = "compatibility";
 pub const REFUSAL_RECALL: &str = "recall";
 pub const REFUSAL_STALE_GENERATION: &str = "stale_generation";
 pub const REFUSAL_LEASE: &str = "apply_lease";
@@ -120,6 +121,7 @@ const KNOWN_REFUSAL_CODES: &[&str] = &[
     REFUSAL_FAILED_TARGET,
     REFUSAL_MAINTENANCE,
     REFUSAL_DEPENDENCY_HOLD,
+    REFUSAL_COMPATIBILITY,
     REFUSAL_RECALL,
     REFUSAL_STALE_GENERATION,
     REFUSAL_LEASE,
@@ -163,6 +165,22 @@ impl CommandRefusalReason {
 }
 
 impl CommandRefusal {
+    /// The named refusal `error` carries, if any. The embedded CLI and the
+    /// server both ask here, so a refusal has one reason on either target.
+    pub fn from_error(error: &anyhow::Error) -> Option<Self> {
+        if let Some(refusal) = error.chain().find_map(|cause| cause.downcast_ref::<Self>()) {
+            return Some(refusal.clone());
+        }
+        error
+            .chain()
+            .any(|cause| cause.is::<crate::software_compatibility::CompatibilityBlocked>())
+            .then(|| Self {
+                code: REFUSAL_COMPATIBILITY.into(),
+                next: "operator: run tenkaictl env compatibility check <env> <product@version> and resolve each failure".into(),
+                message: format!("{error:#}"),
+            })
+    }
+
     pub fn delivery_hold(
         plan_id: &str,
         scope: &str,
