@@ -63,8 +63,7 @@ repository-only operating Skill.
   reason each. CI runs it as `Lint workflows`.
 - `python3 scripts/ci/fuzz.py --seconds 60 [--target <name>]` fuzzes the
   untrusted-input parsers (`fuzz/`, its own cargo-fuzz workspace) on nightly
-  with `cargo-fuzz`. The `Fuzz` workflow runs it weekly, never on a Pull
-  Request. `tests/fuzz_corpus.rs` replays every seed in `fuzz/corpus/` and
+  with `cargo-fuzz`. The `Fuzz` workflow runs it weekly. `tests/fuzz_corpus.rs` replays every seed in `fuzz/corpus/` and
   every saved crash in `fuzz/regressions/` in `cargo test`; a crash is fixed
   in its own Issue and its input committed under `fuzz/regressions/<target>/`.
 - `python3 -m unittest discover -s scripts/tests -t .` runs the script tests
@@ -141,6 +140,9 @@ does not define.
 
 ## Agent boundaries
 
+[Which check enforces each agent rule](docs/research/agent-rule-enforcement.md)
+maps the rules in this file to checks.
+
 - **Always** work in a claimed delivery lane (one Issue, one branch, one
   worktree, one Pull Request). Run the documented Make and Cargo commands.
   Treat GitHub Issues as planning truth.
@@ -154,10 +156,8 @@ does not define.
 
 ## Coding Style & Naming
 
-Follow standard Rust formatting (`scripts/validate-format.sh`). Use
-`snake_case` for files (`scripts/validate-rust-filenames.sh`; hyphens only in
-crate `src/bin/` paths), modules, functions, and variables; `PascalCase` for types and
-traits; and `SCREAMING_SNAKE_CASE` for constants. Prefer explicit domain types and
+`make validate` enforces Rust formatting, file names
+(`scripts/validate-rust-filenames.sh`), and identifier case. Prefer explicit domain types and
 validated state transitions over loosely structured strings or hidden side
 effects. Keep provider-specific behavior behind application ports and keep
 protocol conversion at adapter boundaries.
@@ -221,10 +221,9 @@ bash "${AGENT_KIT_HOME:-$HOME/.agents/agent-kit}/skills/deliver-ready-issue/scri
 commit and resets the worktree to it, so local `HEAD` is the Pull Request head.
 `land` squash-merges that reviewed head once the checks pass and confirms the
 merge and the closed Issue. Never pass `--no-gpg-sign` for local commits; if GPG
-fails, stop and fix it. Avoid GitHub **rebase** merges: they rewrite commits
-and drop signatures. Do not rewrite protected `main` after merging unless the
-user explicitly approves; if protection is temporarily relaxed, restore
-force-push and status-check settings immediately after the correction.
+fails, stop and fix it. The repository allows only squash merges, and `main`
+refuses force pushes, deletion, and unsigned commits. If the user approves
+relaxing that protection, restore it immediately after the correction.
 
 ## Parallel delivery lanes
 
@@ -347,8 +346,8 @@ update it; `make validate` runs it too.
   structure, architecture, parallel-lane and testing sections, plus
   `## Agent skill profile` below for anything they do not already say. Edit
   this file, not the stubs.
-- Never edit the stubs or the vendored `scripts/validate-workflow-skills.sh`
-  here; change them upstream in agent-kit, then run
+- `make validate` refuses an edited stub or vendored
+  `scripts/validate-workflow-skills.sh`; change them upstream in agent-kit, then run
   `bash scripts/validate-workflow-skills.sh --render` here when it reports
   drift.
 - Repository-only Skills (`.agents/skills/tenkai/`) live next to the stubs as
@@ -439,10 +438,10 @@ Rows beyond `## Testing Guidelines`:
 
 Never commit secrets, bearer tokens, signing keys, provider credentials, local
 SQLite databases, `.tenkai-state/`, deployment payloads, or generated runtime
-state. Path and diff denylists are `scripts/validate-secrets.sh`. Bind plaintext development servers to loopback and put authenticated TLS
-termination in front of remote deployments. Environment runtime credentials
-must be scoped to exactly one environment, and management credentials must not
-be passed on command lines.
+state. Path and diff denylists are `scripts/validate-secrets.sh`. `tenkai-server` refuses a plaintext
+bind outside loopback; put authenticated TLS termination in front of remote
+deployments. `TENKAI_RUNTIME_TOKENS` scopes each runtime credential to one
+environment. Management credentials must not be passed on command lines.
 
 Treat break-glass actions as separately authorized, reasoned, and auditable.
 Never make rollback or recovery depend on an external service.

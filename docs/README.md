@@ -215,3 +215,4 @@ will be split over time. Contributor and agent workflow live in
 - [Software compatibility preflight](research/software-compatibility-preflight.md)
 - [OpenShift compatibility of the Kubernetes executors](research/openshift-executor-compatibility.md)
 - [OpenShift cluster updates through CVO and MCO](research/openshift-cluster-version-updates.md)
+- [Which check enforces each agent rule](research/agent-rule-enforcement.md)
