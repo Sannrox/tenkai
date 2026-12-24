@@ -203,6 +203,12 @@ pub(crate) fn print_status_rows(env: &str, rows: &[tenkai::environment::StatusRo
             && let Some(error) = r.error.as_deref()
         {
             println!("  recovery required: {error}");
+        } else if let Some(error) = r.error.as_deref()
+            && error.contains("automatic retry held")
+        {
+            // A failed install that was cleaned up has no health, so only
+            // this tells it from one that was never tried.
+            println!("  {error}");
         }
     }
 }
