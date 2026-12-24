@@ -17,9 +17,11 @@ struct BindDrill {
 }
 
 impl BindDrill {
-    fn new() -> Self {
+    /// `name` is unique per test: drills started in the same millisecond
+    /// would otherwise share a directory.
+    fn new(name: &str) -> Self {
         Self {
-            cli: common::CliDrill::new("tenkai-env-bind", "env-bind-token", &[]),
+            cli: common::CliDrill::new(name, "env-bind-token", &[]),
         }
     }
 
@@ -185,7 +187,77 @@ fn run_sequence(drill: &BindDrill) {
 
 #[test]
 fn tenkaictl_env_bind_selects_one_of_several_providers() {
-    run_sequence(&BindDrill::new());
+    run_sequence(&BindDrill::new("tenkai-env-bind"));
+}
+
+/// An unbound second provider holds only the dependent: `plan` still changes
+/// the other products, and refuses once it would change the dependent (#1678).
+#[test]
+fn an_ambiguous_deployed_dependent_does_not_block_other_products() {
+    let drill = BindDrill::new("tenkai-env-bind-deployed");
+    let contract = |version: &str| BTreeMap::from([("database".to_string(), version.to_string())]);
+    let releases = [
+        ("db-a", "provides", BTreeMap::new(), contract("1.0.0")),
+        ("app", "requires", contract("1.0.0"), BTreeMap::new()),
+        ("db-b", "provides", BTreeMap::new(), contract("1.0.0")),
+    ];
+    let mut manifests = BTreeMap::new();
+    drill.cli.ok(&["init"]);
+    for (product, table, requires, provides) in &releases {
+        let raw = drill.write_release(
+            product,
+            &format!("[compatibility.components.{product}.{table}]\ndatabase = \"1.0.0\"\n"),
+        );
+        drill.publish(product);
+        drill.record_evidence(product, &raw, requires.clone(), provides.clone());
+        drill
+            .cli
+            .ok(&["env", "subscribe", "local", &format!("{product}=stable")]);
+        drill
+            .cli
+            .ok(&["env", "reconcile", "local", product, "--deployed", "1.0.0"]);
+        manifests.insert(*product, raw);
+    }
+    // Promote 1.1.0 of a product, with an observation planning accepts.
+    let upgrade = |product: &str| {
+        let raw = manifests[product].replacen("version = \"1.0.0\"", "version = \"1.1.0\"", 1);
+        let path = drill.cli.root.join(product).join("tenkai.toml");
+        fs::write(&path, &raw).unwrap();
+        drill.cli.ok(&[
+            "publish",
+            path.to_str().unwrap(),
+            "--allow-unsigned-development",
+        ]);
+        let (_, _, requires, provides) = releases.iter().find(|r| r.0 == product).unwrap();
+        drill.record_evidence(product, &raw, requires.clone(), provides.clone());
+        drill
+            .cli
+            .ok(&["promote", &format!("{product}@1.1.0"), "stable"]);
+    };
+
+    drill.cli.ok(&["plan", "--env", "local"]);
+    upgrade("db-a");
+    let planned = drill.cli.ok(&["plan", "--env", "local"]);
+    assert!(planned.contains("upgrade   db-a"), "{planned}");
+    assert!(!planned.contains(" app "), "{planned}");
+    drill.cli.ok(&[
+        "apply",
+        &common::plan_id_from(&planned),
+        "--allow-unapproved-development",
+        "--development-reason",
+        "ambiguous dependent test",
+    ]);
+    let status = drill.cli.ok(&["status", "--env", "local"]);
+    let row = status.lines().find(|line| line.starts_with("db-a "));
+    assert!(row.is_some_and(|row| row.contains("1.1.0")), "{status}");
+
+    upgrade("app");
+    let refused = drill.cli.fail(&["plan", "--env", "local"]);
+    assert!(
+        refused.contains("contract database has more than one provider (db-a, db-b)")
+            && refused.contains("tenkaictl env bind"),
+        "{refused}"
+    );
 }
 
 /// #1316: embedded environment mutations take the same management actor as

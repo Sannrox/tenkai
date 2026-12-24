@@ -1008,6 +1008,10 @@ async fn compute_snapshot_with_policy(
     let mut spec_drift_keys = BTreeSet::new();
     let mut hold_sets = BTreeMap::new();
     let mut hold_clears = BTreeSet::new();
+    // Instances already at their target whose contract gained a second
+    // provider. They refuse an explicit plan only when it has a step for them,
+    // so they cannot block a change to another product.
+    let mut ambiguous = BTreeMap::new();
     let mut product_instances: BTreeMap<String, Vec<(String, crate::manifest::DeployInstances)>> =
         BTreeMap::new();
     let mut recalled_upgrade = Vec::new();
@@ -1136,8 +1140,17 @@ async fn compute_snapshot_with_policy(
                     }
                 }
             }
-        } else {
-            crate::software_compatibility::require_release(ctx, env, &release, &instance).await?;
+        } else if let Some(blocked) =
+            crate::software_compatibility::release_block(ctx, env, &release, &instance).await?
+        {
+            let at_target = env_obj
+                .properties
+                .get(&format!("deployed.{instance}"))
+                .is_some_and(|version| *version == desired);
+            if !(at_target && blocked.only_ambiguous_contracts()) {
+                return Err(blocked.into());
+            }
+            ambiguous.insert(instance.clone(), blocked);
         }
         crate::topology::require_placement(ctx, env, &release).await?;
         // The root-side applier's record, not the server's view, says what a
@@ -1654,6 +1667,11 @@ async fn compute_snapshot_with_policy(
         &host_products,
     )
     .await?;
+    for entry in &pending {
+        if let Some(blocked) = ambiguous.remove(entry.instance_name()) {
+            return Err(blocked.into());
+        }
+    }
     // Only a provider whose step carries a workload certificate admits
     // callers; the others need no admission order.
     let mut certified = BTreeSet::new();
