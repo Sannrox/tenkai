@@ -1,4 +1,16 @@
 use super::*;
+use proptest::prelude::*;
+use tenkai::storage::lease_fencing_contract::{LeaseOp, check_lease_fencing};
+
+/// #1657: generated lease histories, answered as the model does.
+#[test]
+fn sqlite_catalog_refuses_every_older_lease() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let histories = prop::collection::vec(prop::sample::select(LeaseOp::choices()), 1..24);
+    proptest!(ProptestConfig::with_cases(64), |(history in histories)| {
+        check_lease_fencing(&store, None, &history).map_err(TestCaseError::fail)?;
+    });
+}
 
 #[test]
 fn generations_fence_receipts_and_rollback_updates() {

@@ -14,7 +14,7 @@ pub const CATALOG_HISTORY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 mod action_writes;
 mod catalog_graph;
 #[cfg(any(test, feature = "test-support"))]
-pub use catalog_graph::write_log_contract;
+pub use catalog_graph::{lease_fencing_contract, write_log_contract};
 mod error;
 mod object_codec;
 mod operational_store;
