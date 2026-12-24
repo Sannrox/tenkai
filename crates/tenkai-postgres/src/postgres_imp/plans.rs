@@ -2,7 +2,7 @@ use super::*;
 use super::{Inner, lock_lease, pg, require_lease};
 
 impl Inner {
-    pub fn create_plan(&self, schema: &str, plan: &PlanRecord) -> Result<()> {
+    pub(crate) fn create_plan(&self, schema: &str, plan: &PlanRecord) -> Result<()> {
         let plan = plan.clone();
         self.with_writer_schema(schema, move |tx| {
             lock_lease(tx, &plan.environment_id)?;
@@ -72,7 +72,7 @@ impl Inner {
         })
     }
 
-    pub fn get_plan(&self, schema: &str, id: &str) -> Result<Option<PlanRecord>> {
+    pub(crate) fn get_plan(&self, schema: &str, id: &str) -> Result<Option<PlanRecord>> {
         let id = id.to_owned();
         self.with_schema(schema, move |tx| {
             let row = tx
@@ -98,7 +98,7 @@ impl Inner {
         })
     }
 
-    pub fn transition_plan(
+    pub(crate) fn transition_plan(
         &self,
         schema: &str,
         id: &str,

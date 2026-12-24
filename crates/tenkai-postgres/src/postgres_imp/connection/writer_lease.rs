@@ -90,7 +90,7 @@ impl Inner {
 
     /// Take the lease for `holder`, or renew it, for `ttl_ms`. A live lease
     /// held by another replica leaves this one a standby.
-    pub fn acquire_writer_lease(&self, holder: &str, ttl_ms: i64) -> Result<WriterRole> {
+    pub(crate) fn acquire_writer_lease(&self, holder: &str, ttl_ms: i64) -> Result<WriterRole> {
         if holder.trim().is_empty() || ttl_ms <= 0 {
             return Err(StoreError::InvalidData {
                 kind: "writer lease",
@@ -160,7 +160,7 @@ impl Inner {
 
     /// Let the lease lapse now if `holder` still holds it, so a standby can
     /// take over without waiting for expiry. The generation stays.
-    pub fn release_writer_lease(&self, holder: &str) -> Result<()> {
+    pub(crate) fn release_writer_lease(&self, holder: &str) -> Result<()> {
         let holder = holder.to_owned();
         self.with_unfenced_schema("public", move |tx| {
             bound_lease_transaction(tx, 5_000)?;
@@ -181,7 +181,7 @@ impl Inner {
     /// Record `holder`'s installed executors at the database's time, and
     /// forget replicas that have not checked in for `forget_ms` (ADR 0057).
     /// Not fenced: a standby records its set before it competes.
-    pub fn record_hub_replica(
+    pub(crate) fn record_hub_replica(
         &self,
         holder: &str,
         executors: &str,
@@ -219,7 +219,10 @@ impl Inner {
 
     /// Replicas that checked in within `window_ms`, and the holder of a
     /// live writer lease.
-    pub fn hub_replicas(&self, window_ms: i64) -> Result<(Vec<ProcessExecutors>, Option<String>)> {
+    pub(crate) fn hub_replicas(
+        &self,
+        window_ms: i64,
+    ) -> Result<(Vec<ProcessExecutors>, Option<String>)> {
         self.with_schema("public", move |tx| {
             let replicas = tx
                 .query(

@@ -3,16 +3,16 @@
 use sha2::{Digest, Sha256};
 
 /// The pin file: one line, `<tag> <sha256-of-zip>`.
-pub const PIN_FILE: &str = "ui/console.pin";
+pub(crate) const PIN_FILE: &str = "ui/console.pin";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConsolePin {
+pub(crate) struct ConsolePin {
     pub tag: String,
     pub sha256: String,
 }
 
 impl ConsolePin {
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let mut fields = text.split_whitespace();
         let (Some(tag), Some(sha256), None) = (fields.next(), fields.next(), fields.next()) else {
             return Err(format!("{PIN_FILE} must contain exactly `<tag> <sha256>`"));
@@ -42,7 +42,7 @@ impl ConsolePin {
     }
 
     /// Release asset URL published by the tenkai-console release workflow.
-    pub fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         format!(
             "https://github.com/Sannrox/tenkai-console/releases/download/{tag}/tenkai-console-{tag}.zip",
             tag = self.tag
@@ -50,7 +50,7 @@ impl ConsolePin {
     }
 
     /// Refuse any bundle whose SHA-256 differs from the pin.
-    pub fn verify(&self, bundle: &[u8]) -> Result<(), String> {
+    pub(crate) fn verify(&self, bundle: &[u8]) -> Result<(), String> {
         let actual: String = Sha256::digest(bundle)
             .iter()
             .map(|b| format!("{b:02x}"))

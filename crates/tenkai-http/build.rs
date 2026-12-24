@@ -73,7 +73,7 @@ fn embed_console() -> Result<(), Box<dyn std::error::Error>> {
         return Err("console bundle has no index.html".into());
     }
     let mut generated = format!(
-        "pub const TAG: &str = {:?};\npub static FILES: &[(&str, &[u8])] = &[\n",
+        "pub(crate) const TAG: &str = {:?};\npub(crate) static FILES: &[(&str, &[u8])] = &[\n",
         pin.tag
     );
     for (name, path) in &files {

@@ -3,7 +3,7 @@ use super::{Inner, pg};
 use postgres::Transaction;
 
 impl Inner {
-    pub fn acquire_lease(
+    pub(crate) fn acquire_lease(
         &self,
         schema: &str,
         environment: &str,
@@ -77,7 +77,11 @@ impl Inner {
         })
     }
 
-    pub fn current_lease(&self, schema: &str, environment: &str) -> Result<Option<LeaseRecord>> {
+    pub(crate) fn current_lease(
+        &self,
+        schema: &str,
+        environment: &str,
+    ) -> Result<Option<LeaseRecord>> {
         let environment = environment.to_owned();
         self.with_schema(schema, move |tx| lease_in(tx, &environment))
     }

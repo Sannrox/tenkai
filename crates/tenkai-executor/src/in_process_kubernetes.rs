@@ -719,7 +719,7 @@ impl ClusterApplyApi for MemoryClusterApi {
 }
 
 /// The most pods one debug command reads.
-pub const DEBUG_PODS: u32 = 50;
+pub(crate) const DEBUG_PODS: u32 = 50;
 
 /// What `query` prints for `pods`. `describe` prints each pod's status, not
 /// its spec, whose environment can hold secret values.

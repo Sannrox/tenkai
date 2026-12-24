@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 impl Inner {
-    pub fn connect(url: &str) -> Result<Self> {
+    pub(crate) fn connect(url: &str) -> Result<Self> {
         let config = hub_transport(url)?;
         let tls = verified_tls()?;
         Ok(Self {
@@ -241,7 +241,7 @@ impl Inner {
     /// A current (or newer) `tenkai_tenant_schema_versions` row is one indexed
     /// SELECT and no tenant DDL. `CREATE INDEX` runs only inside that versioned
     /// migrate, never on a later request.
-    pub fn ensure_tenant_schema(&self, schema: &str) -> Result<()> {
+    pub(crate) fn ensure_tenant_schema(&self, schema: &str) -> Result<()> {
         if self.ensured_tenant_schemas.contains(schema) {
             return Ok(());
         }
@@ -322,7 +322,7 @@ impl Inner {
     /// created before owners were recorded. Any other id that maps to the
     /// same schema name is refused before any DDL, so two tenant ids never
     /// share a partition.
-    pub fn open_tenant_schema(&self, tenant_id: &str) -> Result<String> {
+    pub(crate) fn open_tenant_schema(&self, tenant_id: &str) -> Result<String> {
         let schema = crate::tenant_schema_name(tenant_id)?;
         let owner = match self.tenant_schema_owners.owner(&schema) {
             Some(owner) => owner,

@@ -23,12 +23,12 @@ const STRICT_AUTHORITY_KINDS: &[&str] = &[KIND_PLAN, KIND_ENVIRONMENT, KIND_RELE
 const ENVIRONMENT_LEASE_NAMESPACE: &str = "tenkai/environment-execution";
 
 impl Inner {
-    pub fn catalog_get(&self, schema: &str, id: &str) -> Result<Option<Object>> {
+    pub(crate) fn catalog_get(&self, schema: &str, id: &str) -> Result<Option<Object>> {
         let id = id.to_owned();
         self.with_schema(schema, move |tx| catalog_get_in(tx, &id))
     }
 
-    pub fn catalog_create(&self, schema: &str, object: &Object) -> Result<Object> {
+    pub(crate) fn catalog_create(&self, schema: &str, object: &Object) -> Result<Object> {
         let object = object.clone();
         self.with_writer_schema(schema, move |tx| {
             lock_environment_writes(tx, &object)?;
@@ -41,7 +41,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_put(&self, schema: &str, object: &Object) -> Result<Object> {
+    pub(crate) fn catalog_put(&self, schema: &str, object: &Object) -> Result<Object> {
         let object = object.clone();
         self.with_writer_schema(schema, move |tx| {
             lock_environment_writes(tx, &object)?;
@@ -55,7 +55,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_delete(&self, schema: &str, id: &str) -> Result<()> {
+    pub(crate) fn catalog_delete(&self, schema: &str, id: &str) -> Result<()> {
         let id = id.to_owned();
         self.with_writer_schema(schema, move |tx| {
             if let Some(record) = load_environment(tx, &id)? {
@@ -92,17 +92,17 @@ impl Inner {
         })
     }
 
-    pub fn catalog_list_kind(&self, schema: &str, kind: &str) -> Result<Vec<Object>> {
+    pub(crate) fn catalog_list_kind(&self, schema: &str, kind: &str) -> Result<Vec<Object>> {
         let kind = kind.to_owned();
         self.with_schema(schema, move |tx| catalog_list_kind_in(tx, &kind))
     }
 
-    pub fn catalog_list_kind_ids(&self, schema: &str, kind: &str) -> Result<Vec<String>> {
+    pub(crate) fn catalog_list_kind_ids(&self, schema: &str, kind: &str) -> Result<Vec<String>> {
         let kind = kind.to_owned();
         self.with_schema(schema, move |tx| catalog_list_kind_ids_in(tx, &kind))
     }
 
-    pub fn catalog_find_by_property(
+    pub(crate) fn catalog_find_by_property(
         &self,
         schema: &str,
         kind: &str,
@@ -170,7 +170,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_create_link(
+    pub(crate) fn catalog_create_link(
         &self,
         schema: &str,
         link: &Link,
@@ -203,7 +203,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_unlink(&self, schema: &str, id: &str) -> Result<()> {
+    pub(crate) fn catalog_unlink(&self, schema: &str, id: &str) -> Result<()> {
         let id = id.to_owned();
         self.with_writer_schema(schema, move |tx| {
             super::write_log::record_link_write(tx, &id)?;
@@ -213,7 +213,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_links(
+    pub(crate) fn catalog_links(
         &self,
         schema: &str,
         object_id: &str,
@@ -248,7 +248,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_acquire_lease(
+    pub(crate) fn catalog_acquire_lease(
         &self,
         schema: &str,
         namespace: &str,
@@ -317,7 +317,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_get_lease(
+    pub(crate) fn catalog_get_lease(
         &self,
         schema: &str,
         namespace: &str,
@@ -328,7 +328,7 @@ impl Inner {
         self.with_schema(schema, move |tx| load_lease_in(tx, &namespace, &key))
     }
 
-    pub fn catalog_refresh_lease(
+    pub(crate) fn catalog_refresh_lease(
         &self,
         schema: &str,
         namespace: &str,
@@ -352,7 +352,7 @@ impl Inner {
     }
 
     /// Refresh every lease in `refreshes` in one writer transaction.
-    pub fn catalog_refresh_leases(
+    pub(crate) fn catalog_refresh_leases(
         &self,
         schema: &str,
         refreshes: Vec<LeaseRefresh>,
@@ -362,7 +362,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_refresh_leases_and_guarded_put(
+    pub(crate) fn catalog_refresh_leases_and_guarded_put(
         &self,
         schema: &str,
         refreshes: Vec<LeaseRefresh>,
@@ -393,7 +393,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_release_lease(
+    pub(crate) fn catalog_release_lease(
         &self,
         schema: &str,
         namespace: &str,
@@ -417,7 +417,7 @@ impl Inner {
         clippy::too_many_arguments,
         reason = "a takeover names both the lease it replaces and the one it issues"
     )]
-    pub fn catalog_takeover_lease(
+    pub(crate) fn catalog_takeover_lease(
         &self,
         schema: &str,
         namespace: &str,
@@ -487,7 +487,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_guarded_put(
+    pub(crate) fn catalog_guarded_put(
         &self,
         schema: &str,
         object: &Object,
@@ -527,7 +527,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_guarded_put_many(
+    pub(crate) fn catalog_guarded_put_many(
         &self,
         schema: &str,
         objects: Vec<Object>,
@@ -565,7 +565,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_put_objects_with_provider_events(
+    pub(crate) fn catalog_put_objects_with_provider_events(
         &self,
         schema: &str,
         objects: &[Object],
@@ -590,7 +590,7 @@ impl Inner {
         clippy::too_many_arguments,
         reason = "the write, its fence and its events commit in one call"
     )]
-    pub fn catalog_guarded_put_objects_with_provider_events(
+    pub(crate) fn catalog_guarded_put_objects_with_provider_events(
         &self,
         schema: &str,
         objects: Vec<Object>,
@@ -622,7 +622,11 @@ impl Inner {
         })
     }
 
-    pub fn catalog_register_schema(&self, schema: &str, object_type: &ObjectType) -> Result<()> {
+    pub(crate) fn catalog_register_schema(
+        &self,
+        schema: &str,
+        object_type: &ObjectType,
+    ) -> Result<()> {
         let object_type = object_type.clone();
         self.with_writer_schema(schema, move |tx| {
             let payload = object_type.encode_to_vec();
@@ -636,7 +640,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_schemas(&self, schema: &str) -> Result<Vec<ObjectType>> {
+    pub(crate) fn catalog_schemas(&self, schema: &str) -> Result<Vec<ObjectType>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query("SELECT payload FROM catalog_schema_types", &[])
@@ -655,7 +659,11 @@ impl Inner {
         })
     }
 
-    pub fn catalog_register_action(&self, schema: &str, action: &ActionTypeDef) -> Result<()> {
+    pub(crate) fn catalog_register_action(
+        &self,
+        schema: &str,
+        action: &ActionTypeDef,
+    ) -> Result<()> {
         let action = action.clone();
         self.with_writer_schema(schema, move |tx| {
             let payload = action.encode_to_vec();
@@ -669,7 +677,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_execute_action(
+    pub(crate) fn catalog_execute_action(
         &self,
         schema: &str,
         action_name: &str,
@@ -768,7 +776,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_decisions(
+    pub(crate) fn catalog_decisions(
         &self,
         schema: &str,
         actor: &str,
@@ -800,7 +808,7 @@ impl Inner {
 
     /// Feedback observations of `environment` in the tenant schema, oldest
     /// first. A record this version cannot read is skipped and logged.
-    pub fn catalog_feedback_observations(
+    pub(crate) fn catalog_feedback_observations(
         &self,
         schema: &str,
         environment: &str,
@@ -829,7 +837,11 @@ impl Inner {
         })
     }
 
-    pub fn catalog_changes(&self, schema: &str, object_id: &str) -> Result<Vec<ObjectChange>> {
+    pub(crate) fn catalog_changes(
+        &self,
+        schema: &str,
+        object_id: &str,
+    ) -> Result<Vec<ObjectChange>> {
         let object_id = object_id.to_owned();
         self.with_schema(schema, move |tx| {
             let rows = tx

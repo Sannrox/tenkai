@@ -2,7 +2,12 @@ use super::*;
 use super::{Inner, pg, require_lease, require_plan_environment};
 
 impl Inner {
-    pub fn record_receipt(&self, schema: &str, owner: &str, receipt: &ReceiptRecord) -> Result<()> {
+    pub(crate) fn record_receipt(
+        &self,
+        schema: &str,
+        owner: &str,
+        receipt: &ReceiptRecord,
+    ) -> Result<()> {
         let owner = owner.to_owned();
         let receipt = receipt.clone();
         self.with_writer_schema(schema, move |tx| record_receipt_in(tx, &owner, &receipt))
@@ -28,7 +33,7 @@ impl Inner {
         })
     }
 
-    pub fn get_receipt(&self, schema: &str, id: &str) -> Result<Option<ReceiptRecord>> {
+    pub(crate) fn get_receipt(&self, schema: &str, id: &str) -> Result<Option<ReceiptRecord>> {
         let id = id.to_owned();
         self.with_schema(schema, move |tx| {
             let row = tx
@@ -49,7 +54,7 @@ impl Inner {
         })
     }
 
-    pub fn record_offline_import(
+    pub(crate) fn record_offline_import(
         &self,
         schema: &str,
         receipt: &OfflineImportRecord,
@@ -131,7 +136,7 @@ impl Inner {
         })
     }
 
-    pub fn get_offline_import(
+    pub(crate) fn get_offline_import(
         &self,
         schema: &str,
         bundle_digest: &str,

@@ -23,15 +23,15 @@ use super::{
 };
 use crate::manifest::ModelHealthSection;
 
-pub const SIGNED_DESCRIPTOR_FORMAT: &str = "hinagata.signed-descriptor/v1";
-pub const ONLINE_DESCRIPTOR_FORMAT: &str = "hinagata.online-descriptor/v1";
-pub const VERSION_MANIFEST_FORMAT: &str = "hinagata.version-manifest/v1";
-pub const SIGNATURE_ENVELOPE_FORMAT: &str = "hinagata.signature/v1";
-pub const PREDICTION_SUMMARY_FORMAT: &str = "hinagata.prediction-summary/v1";
-pub const SIGNED_ATTESTATION_FORMAT: &str = "hinagata.signed-attestation/v1";
-pub const PROMOTION_ATTESTATION_FORMAT: &str = "hinagata.promotion-attestation/v1";
-pub const TRUSTED_KEYS_ENV: &str = "TENKAI_MODEL_REGISTRY_TRUSTED_KEYS";
-pub const MONITORING_BASE_ENV: &str = "TENKAI_MODEL_REGISTRY_URL";
+pub(super) const SIGNED_DESCRIPTOR_FORMAT: &str = "hinagata.signed-descriptor/v1";
+pub(super) const ONLINE_DESCRIPTOR_FORMAT: &str = "hinagata.online-descriptor/v1";
+pub(super) const VERSION_MANIFEST_FORMAT: &str = "hinagata.version-manifest/v1";
+pub(super) const SIGNATURE_ENVELOPE_FORMAT: &str = "hinagata.signature/v1";
+pub(super) const PREDICTION_SUMMARY_FORMAT: &str = "hinagata.prediction-summary/v1";
+pub(super) const SIGNED_ATTESTATION_FORMAT: &str = "hinagata.signed-attestation/v1";
+pub(super) const PROMOTION_ATTESTATION_FORMAT: &str = "hinagata.promotion-attestation/v1";
+pub(super) const TRUSTED_KEYS_ENV: &str = "TENKAI_MODEL_REGISTRY_TRUSTED_KEYS";
+pub(super) const MONITORING_BASE_ENV: &str = "TENKAI_MODEL_REGISTRY_URL";
 
 /// Registry Ed25519 keys a classical executor will accept, keyed by `key_id`.
 #[derive(Clone, Default)]
@@ -205,7 +205,7 @@ struct MonitoringEndpoint {
 
 /// Verified registry online descriptor used to start scoring.
 #[derive(Debug, Clone)]
-pub struct VerifiedOnlineDescriptor {
+pub(super) struct VerifiedOnlineDescriptor {
     pub namespace: String,
     pub model: String,
     pub version: u64,

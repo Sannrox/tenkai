@@ -57,7 +57,9 @@ repository-only operating Skill.
 - `make test` runs the default test suite.
 - `make validate` runs every `scripts/validate-*.sh` (format, clippy, shell,
   diff, make dry-run, shared agent-kit stubs, rust filenames, secrets, relative
-  Markdown links and anchors, HTTP API contract, and dependency graph). The
+  Markdown links and anchors, HTTP API contract, dependency graph, and unused
+  dependencies). A dependency only generated code uses is listed under
+  `[package.metadata.cargo-shear]` in its crate's `Cargo.toml`. The
   dependency-graph check fails when the core crate gains a normal dependency
   not in `scripts/dependency-graph.toml`, or a workspace crate depends on one
   in the same or a higher layer there; editing that file is a reviewed

@@ -2,7 +2,7 @@ use super::*;
 use tenkai::change_stream::{ChangeEvent, ChangeEventKind};
 
 impl Inner {
-    pub fn append_change_event(
+    pub(crate) fn append_change_event(
         &self,
         schema: &str,
         occurred_at: i64,
@@ -53,7 +53,7 @@ impl Inner {
 
     /// See `OperationalStore::append_change_event_once`. The writer check
     /// and the sequence lock make check and insert one fenced step.
-    pub fn append_change_event_once(
+    pub(crate) fn append_change_event_once(
         &self,
         schema: &str,
         occurred_at: i64,
@@ -121,7 +121,7 @@ impl Inner {
         })
     }
 
-    pub fn list_change_events_after(
+    pub(crate) fn list_change_events_after(
         &self,
         schema: &str,
         cursor: i64,

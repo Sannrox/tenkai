@@ -23,8 +23,6 @@ workspace = true
 tenkai-wire = { path = "crates/tenkai-wire", version = "0.10.0-rc.1" }
 tenkai-keys = { path = "crates/tenkai-keys", version = "0.10.0-rc.1", features = ["kmip", "pkcs11"] }
 tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "tls-ring", "tls-webpki-roots"] }
-tonic-prost = { version = "0.14", default-features = false }
-prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 tokio = { version = "1", default-features = false, features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -59,7 +57,6 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 webpki-roots = "1"
 rustls-native-certs = "0.8"
 
-tar = { version = "0.4", default-features = false }
 envelope-keys = "1"
 fencing-lease = { git = "https://github.com/Sannrox/fencing-lease", tag = "v0.1.0" }
 hpke = { version = "0.13", default-features = false, features = ["alloc", "p256", "std"] }
@@ -79,9 +76,7 @@ tenkai = { path = ".", features = ["test-support"] }
 tenkai-keys = { path = "crates/tenkai-keys", features = ["test-support"] }
 tokio = { version = "1", default-features = false, features = ["test-util"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
-tower = { version = "0.5", features = ["util"] }
 tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "router", "server", "tls-ring", "tls-webpki-roots", "transport"] }
-tokio-stream = "0.1"
 ed25519-dalek = "2"
 base64 = "0.22"
 # Generated inputs with shrinking for the planner and fencing properties.

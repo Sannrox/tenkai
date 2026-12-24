@@ -11,7 +11,7 @@ pub(crate) use tenkai::storage::{
     provider_event_payloads_match, rollback_intent_digest,
 };
 
-pub struct Inner {
+pub(crate) struct Inner {
     /// The connection. Only [`connection`] and its modules can run work on it.
     worker: connection::Worker<Client>,
     /// Set on multi-replica hubs (#748): writes need the writer lease.
