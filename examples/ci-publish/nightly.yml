@@ -1,0 +1,51 @@
+# Sample product-repo workflow. Copy into the product repository; do not enable
+# it as a live workflow in the Tenkai control-plane checkout.
+name: Nightly to Tenkai
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two builds never race for the channel.
+concurrency:
+  group: tenkai-nightly
+
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install tenkaictl
+        run: |
+          set -euo pipefail
+          # Install a pinned tenkaictl from your artifact store.
+          install -m 0755 ./tenkaictl /usr/local/bin/tenkaictl
+      # Build and push your image here. Tag it with the version you pass to
+      # ship as --version; deploy commands read that version as $TENKAI_VERSION.
+      - name: Ship
+        env:
+          TENKAI_TARGET: remote
+          TENKAI_SERVER_URL: ${{ vars.TENKAI_SERVER_URL }}
+          TENKAI_OIDC_CLIENT_ID: ${{ vars.TENKAI_OIDC_CLIENT_ID }}
+          TENKAI_OIDC_CLIENT_SECRET: ${{ secrets.TENKAI_OIDC_CLIENT_SECRET }}
+          TRUST_ROOTS: ${{ secrets.TENKAI_TRUST_ROOTS }}
+          # A release key used by this workflow only.
+          SEED_BASE64: ${{ secrets.TENKAI_NIGHTLY_SEED_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/ship.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          export XDG_CONFIG_HOME="$work/config"
+          export TENKAI_RELEASE_SIGNING_KEY="$work/release.ed25519"
+          export TENKAI_RELEASE_TRUST_ROOTS="$work/release-trust.toml"
+          printf '%s' "$SEED_BASE64" | base64 -d > "$TENKAI_RELEASE_SIGNING_KEY"
+          printf '%s' "$TRUST_ROOTS" > "$TENKAI_RELEASE_TRUST_ROOTS"
+          tenkaictl login --client-credentials
+          tenkaictl ship deploy/tenkai.toml --channel nightly

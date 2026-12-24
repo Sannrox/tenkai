@@ -1286,7 +1286,7 @@ impl RuntimeClient {
             }
             visited += 1;
             let duty = &duties[(start + offset) % duties.len()];
-            let Some((command, workdir)) = self.local_health_probe(duty) else {
+            let Some((command, workdir, version)) = self.local_health_probe(duty) else {
                 continue;
             };
             let (exit_ok, stdout) = probe_health(
@@ -1295,6 +1295,7 @@ impl RuntimeClient {
                 &self.environment,
                 &duty.product,
                 &duty.instance,
+                &version,
                 remaining,
             )
             .await;
@@ -1323,7 +1324,7 @@ impl RuntimeClient {
     fn local_health_probe(
         &self,
         duty: &crate::runtime_delivery::HealthObservationDuty,
-    ) -> Option<(String, PathBuf)> {
+    ) -> Option<(String, PathBuf, String)> {
         match &self.executor {
             StepExecutor::Builtin(config) => config.local_health_probe(
                 &self.environment,
@@ -1568,6 +1569,7 @@ async fn probe_health(
     environment: &str,
     product: &str,
     instance: &str,
+    version: &str,
     timeout: Duration,
 ) -> (bool, Vec<u8>) {
     if !workdir.is_dir() {
@@ -1583,9 +1585,13 @@ async fn probe_health(
         .stderr(Stdio::null())
         .current_dir(workdir)
         .env_clear();
-    for (key, value) in
-        crate::fenced_mutation::deploy_child_environment(environment, product, instance, None)
-    {
+    for (key, value) in crate::fenced_mutation::deploy_child_environment(
+        environment,
+        product,
+        instance,
+        version,
+        None,
+    ) {
         child.env(key, value);
     }
     child.as_std_mut().process_group(0);
@@ -2798,6 +2804,7 @@ mod tests {
             "prod",
             "api",
             "api",
+            "1.2.3",
             HEALTH_PROBE_TIMEOUT,
         )
         .await;

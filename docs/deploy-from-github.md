@@ -70,6 +70,51 @@ manifest is a no-op, and promoting it again changes nothing. A changed
 manifest for the same version fails the step; bump `product.version`. Signing stays fail-closed; do
 not pass `--allow-unsigned-development`.
 
+## Ship every build to a test environment
+
+`tenkaictl ship` renders, signs, publishes and promotes one build. The
+schedule stays in your CI system or cron; the checked-in manifest is read and
+never rewritten:
+
+```bash
+export TENKAI_RELEASE_SIGNING_KEY=/run/secrets/nightly.ed25519
+export TENKAI_RELEASE_TRUST_ROOTS=/etc/tenkai/release-trust.toml
+tenkaictl ship deploy/tenkai.toml --channel nightly
+```
+
+- **Version.** Without `--version`, a manifest at `1.2.3` ships as
+  `1.2.4-0.<UTC timestamp>` and one at `1.3.0-rc.1` as
+  `1.3.0-rc.1.0.<UTC timestamp>`. Each build upgrades the one before it, and a
+  later `1.2.4-rc.1`, `1.2.4` or `1.3.0-rc.2` still upgrades the last build. Two
+  builds in the same second get the same version, and the second is refused.
+  A manifest whose version is not a semantic version needs `--version`.
+- **Images.** Tag the image with the version you pass as `--version`, and name
+  that tag as `$TENKAI_VERSION` in the deploy commands. `--artifact` and
+  `--sbom` pin declared `[[artifacts]]` as in
+  [release render](manifest.md#render-before-signing). Publishing such a
+  release needs `TENKAI_OCI_STORE` and `--target embedded`; a remote server
+  refuses it.
+- **Provenance.** The source URL and revision come from the Git checkout that
+  holds the manifest, without credentials. Pass `--source-uri` and
+  `--revision` outside one, or when `origin` is a local path.
+- **Signing.** The key is a seed file or a `pkcs11:` locator. `ship` checks the
+  signature against the trust roots first, so a missing or untrusted key
+  publishes nothing. There is no unsigned mode. Give the runner its own release
+  key, so you can revoke it without touching the key that signs your releases,
+  and trust that key only on servers that take these builds.
+- **Retry.** If promotion fails after publication, the error names the
+  `tenkaictl promote` command that finishes the job. Running `ship` again
+  without `--version` ships a new build. Running it again with the same
+  `--version` is refused, because each run signs new provenance; promote the
+  published release instead.
+
+The environment picks up each build on the next reconcile once it subscribes
+to the channel. It waits for a signed approval unless it opts into the
+[unattended approval policy](plan-approval.md#unattended-approval-policy). A
+build that fails its health probe is rolled back and held until the next one.
+
+Sample scheduled workflow: [nightly.yml](../examples/ci-publish/nightly.yml).
+
 Container executors are just shell commands in the manifest; Apple `container`
 and Docker both work.
 

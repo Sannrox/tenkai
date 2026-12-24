@@ -610,6 +610,7 @@ pub(super) async fn run_mutation_command(
             environment: &content.environment,
             product: &content.product,
             instance: &content.instance,
+            version: &content.manifest.product.version,
             command: cmd,
         },
     )

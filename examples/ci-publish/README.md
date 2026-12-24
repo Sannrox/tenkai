@@ -45,6 +45,14 @@ then removing the old key; see [release signing](../../docs/release-signing.md).
 Do not use `--allow-unsigned-development`. `tenkaictl dev sign-release` is
 laptop dogfood, not the production signer.
 
+## Scheduled builds
+
+`nightly.yml` ships the default branch to the `nightly` channel every night
+with one `tenkaictl ship` command, which signs the release itself. Grant the
+client `channels = ["nightly"]`, and give this workflow its own release key
+in `TENKAI_NIGHTLY_SEED_BASE64` (the 32-byte seed, base64-encoded). See
+[ship every build to a test environment](../../docs/deploy-from-github.md#ship-every-build-to-a-test-environment).
+
 ## Idempotent re-run
 
 The same version with the same signed manifest is a no-op, and the promote

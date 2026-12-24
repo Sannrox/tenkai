@@ -11,8 +11,8 @@ Tenkai is the authority.
 ## Agent authority
 
 If you are an agent actor, you may observe and create a forward plan. You
-must not `approval submit`, `apply`, publish, promote, recall, subscribe,
-hold, retry, or reconcile. Rollback and downgrade plans need a human-signed
+must not `approval submit`, `apply`, ship, publish, promote, recall,
+subscribe, hold, retry, or reconcile. Rollback and downgrade plans need a human-signed
 envelope. Stop after `plan` and return the plan id, digest, and approval
 brief so a human can sign. Details:
 [govern agent deployments](../../../docs/tasks/govern-agent-deployments.md).

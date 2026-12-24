@@ -46,6 +46,7 @@ mod report_args;
 mod revocations;
 mod secret;
 mod self_upgrade;
+mod ship;
 mod spoke_standby;
 #[cfg(test)]
 mod task_page_commands;
@@ -220,6 +221,7 @@ async fn run(mut cli: Cli, effective_command: &mut Option<CommandName>) -> Resul
         environment,
         product,
         instance,
+        release_version,
         generation,
         command,
     } = &cli.command
@@ -231,6 +233,7 @@ async fn run(mut cli: Cli, effective_command: &mut Option<CommandName>) -> Resul
                 environment,
                 product,
                 instance,
+                version: release_version,
                 command,
             },
             *generation,

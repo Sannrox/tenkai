@@ -2481,16 +2481,28 @@ pub fn load_publish_request(
     signature: &Path,
     trust_roots: &Path,
 ) -> Result<PublishRequest> {
-    let loaded = crate::manifest::load(manifest)?;
+    publish_request(
+        crate::manifest::load(manifest)?,
+        SignatureEnvelope::load(signature)?,
+        TrustRoots::load(
+            trust_roots,
+            crate::signature_verification::TrustRootKind::Release,
+        )?,
+    )
+}
+
+/// The remote publish request for an already loaded manifest.
+pub fn publish_request(
+    loaded: crate::manifest::LoadedManifest,
+    signature: SignatureEnvelope,
+    trust_roots: TrustRoots,
+) -> Result<PublishRequest> {
     Ok(PublishRequest {
         version: MANAGEMENT_LIFECYCLE_API_VERSION,
         operation: ManagementLifecycleOperation::Publish.as_str().into(),
         manifest: loaded.raw,
-        signature: SignatureEnvelope::load(signature)?,
-        trust_roots: TrustRoots::load(
-            trust_roots,
-            crate::signature_verification::TrustRootKind::Release,
-        )?,
+        signature,
+        trust_roots,
         inputs: collect_publish_inputs(&loaded.workdir, &loaded.manifest.immutable_inputs())?,
     })
 }

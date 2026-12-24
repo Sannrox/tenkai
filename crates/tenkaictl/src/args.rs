@@ -112,6 +112,8 @@ pub(crate) enum Command {
         product: String,
         #[arg(long, default_value = "")]
         instance: String,
+        #[arg(long, env = tenkai::fenced_mutation::VERSION_ENV, default_value = "")]
+        release_version: String,
         #[arg(long)]
         generation: u64,
         #[arg(long)]
@@ -177,6 +179,8 @@ pub(crate) enum Command {
         #[arg(long, requires = "family_release")]
         family_release_signature: Option<PathBuf>,
     },
+    /// Render, sign, publish, and promote one build, e.g. `ship tenkai.toml --channel nightly`.
+    Ship(crate::catalog_args::ShipArgs),
     /// Check this host for an environment and record signed preflight evidence.
     Preflight {
         env: String,
