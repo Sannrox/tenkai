@@ -51,7 +51,7 @@ mod write_log;
 
 use actions::*;
 use codec::*;
-pub use codec::{
+pub(crate) use codec::{
     encode_object, environment_record_to_object, plan_record_to_object, release_record_to_object,
 };
 pub(super) use legacy_import::*;

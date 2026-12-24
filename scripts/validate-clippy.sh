@@ -11,7 +11,10 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 # and binary entry points out by construction; build scripts are linted. A
 # site that must stay carries `#[expect(<lint>, reason = "...")]` next to it.
 # An `#[allow]`, or an `#[expect]` without a reason, is refused (#1701).
+# A `pub` item nothing outside the crate can reach is refused (#1665): it is
+# `pub(crate)`, where the compiler also reports it once it is unused.
 cargo clippy --workspace --lib --all-features --locked -- -D warnings \
+  -D unreachable_pub \
   -D clippy::unwrap_used \
   -D clippy::expect_used \
   -D clippy::panic \

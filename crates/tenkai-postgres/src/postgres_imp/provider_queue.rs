@@ -102,12 +102,16 @@ fn existing_provider_event(
 }
 
 impl Inner {
-    pub fn enqueue_provider_event(&self, schema: &str, event: &ProviderEventRecord) -> Result<()> {
+    pub(crate) fn enqueue_provider_event(
+        &self,
+        schema: &str,
+        event: &ProviderEventRecord,
+    ) -> Result<()> {
         let event = event.clone();
         self.with_writer_schema(schema, move |tx| enqueue_provider_event_in(tx, &event))
     }
 
-    pub fn list_tenant_schemas(&self) -> Result<Vec<String>> {
+    pub(crate) fn list_tenant_schemas(&self) -> Result<Vec<String>> {
         self.with_schema("public", move |tx| {
             let rows = tx
                 .query(
@@ -123,7 +127,7 @@ impl Inner {
     /// that a claim at `now` would take (#872, #877): one catalog read and one
     /// query for the whole hub, so an idle export tick does not visit every
     /// tenant. Writer-gated like the claim it precedes.
-    pub fn due_provider_event_schemas(
+    pub(crate) fn due_provider_event_schemas(
         &self,
         provider_kinds: &[&str],
         now: i64,
@@ -198,7 +202,7 @@ impl Inner {
         })
     }
 
-    pub fn list_provider_events(
+    pub(crate) fn list_provider_events(
         &self,
         schema: &str,
         provider_kind: &str,
@@ -215,7 +219,7 @@ impl Inner {
     }
 
     /// Newest-first events strictly after `after`, each with its position.
-    pub fn list_provider_events_after(
+    pub(crate) fn list_provider_events_after(
         &self,
         schema: &str,
         provider_kind: &str,
@@ -295,7 +299,7 @@ impl Inner {
     }
 
     /// Undelivered events, most failed attempts first.
-    pub fn list_failing_provider_events(
+    pub(crate) fn list_failing_provider_events(
         &self,
         schema: &str,
         provider_kind: &str,

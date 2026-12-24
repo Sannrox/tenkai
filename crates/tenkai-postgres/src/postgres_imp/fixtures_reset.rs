@@ -2,7 +2,7 @@ use super::*;
 use super::{Inner, pg};
 
 impl Inner {
-    pub fn reset_development_fixture(
+    pub(crate) fn reset_development_fixture(
         &self,
         schema: &str,
         fixture_id: &str,
@@ -94,7 +94,7 @@ impl Inner {
         })
     }
 
-    pub fn development_fixture_environment(
+    pub(crate) fn development_fixture_environment(
         &self,
         schema: &str,
         environment_id: &str,

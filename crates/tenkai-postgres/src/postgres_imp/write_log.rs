@@ -78,7 +78,7 @@ pub(super) fn record_object_link_writes(tx: &mut Transaction<'_>, object_id: &st
 }
 
 impl Inner {
-    pub fn catalog_writes_after(
+    pub(crate) fn catalog_writes_after(
         &self,
         schema: &str,
         after: i64,
@@ -103,7 +103,7 @@ impl Inner {
         })
     }
 
-    pub fn catalog_latest_write(&self, schema: &str) -> Result<i64> {
+    pub(crate) fn catalog_latest_write(&self, schema: &str) -> Result<i64> {
         self.with_schema(schema, |tx| {
             Ok(tx
                 .query_one("SELECT COALESCE(MAX(seq),0) FROM catalog_writes", &[])
@@ -114,7 +114,7 @@ impl Inner {
 
     /// Delete write-log rows recorded before `before_ms`. A fenced write
     /// (#1619): a standby or deposed leader cannot prune.
-    pub fn catalog_prune_writes(&self, schema: &str, before_ms: i64) -> Result<()> {
+    pub(crate) fn catalog_prune_writes(&self, schema: &str, before_ms: i64) -> Result<()> {
         self.with_writer_schema(schema, move |tx| {
             tx.execute(
                 "DELETE FROM catalog_writes WHERE recorded_at < $1",

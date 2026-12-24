@@ -30,7 +30,7 @@ use crate::in_process_kubernetes::{ClusterApplyApi, FIELD_MANAGER, disagreeing_c
 const WEIGHTS_MOUNT: &str = "/weights";
 const GENERATION_LABEL: &str = "tenkai.generation";
 /// `model.format` of a tar archive holding a complete model directory.
-pub const MODEL_DIRECTORY_FORMAT: &str = "directory+tar";
+pub(crate) const MODEL_DIRECTORY_FORMAT: &str = "directory+tar";
 /// Kubernetes object names are at most 63 characters.
 const NAME_LIMIT: usize = 63;
 const GENERATION_LEN: usize = 12;

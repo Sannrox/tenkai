@@ -70,7 +70,7 @@ fn refused(detail: &str) -> StoreError {
 }
 
 impl Inner {
-    pub fn create_runtime_enrollment(
+    pub(crate) fn create_runtime_enrollment(
         &self,
         schema: &str,
         enrollment: &RuntimeEnrollmentRecord,
@@ -101,9 +101,9 @@ impl Inner {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "public signature; grouping the arguments would break its callers"
+        reason = "same arguments as the store method that calls it"
     )]
-    pub fn redeem_runtime_enrollment(
+    pub(crate) fn redeem_runtime_enrollment(
         &self,
         schema: &str,
         environment: &str,
@@ -152,7 +152,7 @@ impl Inner {
         })
     }
 
-    pub fn lapsed_runtime_completion(
+    pub(crate) fn lapsed_runtime_completion(
         &self,
         schema: &str,
         environment: &str,
@@ -174,7 +174,7 @@ impl Inner {
         })
     }
 
-    pub fn runtime_credential(
+    pub(crate) fn runtime_credential(
         &self,
         schema: &str,
         credential_digest: &str,
@@ -198,7 +198,7 @@ impl Inner {
         })
     }
 
-    pub fn revoke_runtime_credential(
+    pub(crate) fn revoke_runtime_credential(
         &self,
         schema: &str,
         credential_digest: &str,
@@ -235,7 +235,7 @@ impl Inner {
         })
     }
 
-    pub fn runtime_runners(&self, schema: &str) -> Result<Vec<RuntimeRunnerRecord>> {
+    pub(crate) fn runtime_runners(&self, schema: &str) -> Result<Vec<RuntimeRunnerRecord>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query(
@@ -272,7 +272,7 @@ impl Inner {
         })
     }
 
-    pub fn record_runtime_activity(
+    pub(crate) fn record_runtime_activity(
         &self,
         schema: &str,
         activity: &RuntimeActivityRecord,
@@ -310,7 +310,7 @@ impl Inner {
         })
     }
 
-    pub fn runtime_activity(&self, schema: &str) -> Result<Vec<RuntimeActivityRecord>> {
+    pub(crate) fn runtime_activity(&self, schema: &str) -> Result<Vec<RuntimeActivityRecord>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query(
@@ -342,7 +342,7 @@ impl Inner {
     /// and clears the refusal; a refusal keeps the binding (#675).
     /// See [`RuntimeAttestationRecord`]: a binding replaces the bound fields
     /// and clears the refusal; a refusal keeps the binding (#675).
-    pub fn record_runtime_attestation(
+    pub(crate) fn record_runtime_attestation(
         &self,
         schema: &str,
         record: &RuntimeAttestationRecord,
@@ -351,7 +351,7 @@ impl Inner {
         self.with_writer_schema(schema, move |tx| upsert_attestation(tx, &record))
     }
 
-    pub fn runtime_enrollment_usable(
+    pub(crate) fn runtime_enrollment_usable(
         &self,
         schema: &str,
         environment: &str,
@@ -373,7 +373,10 @@ impl Inner {
         })
     }
 
-    pub fn runtime_attestations(&self, schema: &str) -> Result<Vec<RuntimeAttestationRecord>> {
+    pub(crate) fn runtime_attestations(
+        &self,
+        schema: &str,
+    ) -> Result<Vec<RuntimeAttestationRecord>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query(
@@ -399,7 +402,7 @@ impl Inner {
         })
     }
 
-    pub fn record_runtime_sealing_key(
+    pub(crate) fn record_runtime_sealing_key(
         &self,
         schema: &str,
         record: &RuntimeSealingKeyRecord,
@@ -411,7 +414,7 @@ impl Inner {
         })
     }
 
-    pub fn runtime_sealing_keys(
+    pub(crate) fn runtime_sealing_keys(
         &self,
         schema: &str,
         environment: &str,
@@ -441,7 +444,7 @@ impl Inner {
         })
     }
 
-    pub fn runtime_sealing_key(
+    pub(crate) fn runtime_sealing_key(
         &self,
         schema: &str,
         runner_id: &str,
@@ -465,7 +468,7 @@ impl Inner {
         })
     }
 
-    pub fn live_runtime_claim_owners(&self, schema: &str, now: i64) -> Result<Vec<String>> {
+    pub(crate) fn live_runtime_claim_owners(&self, schema: &str, now: i64) -> Result<Vec<String>> {
         self.with_schema(schema, move |tx| {
             Ok(tx
                 .query(

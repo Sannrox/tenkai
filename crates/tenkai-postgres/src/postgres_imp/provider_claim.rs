@@ -3,7 +3,7 @@ use super::{Inner, pg};
 use postgres::Transaction;
 
 impl Inner {
-    pub fn claim_provider_events(
+    pub(crate) fn claim_provider_events(
         &self,
         schema: &str,
         now: i64,
@@ -23,7 +23,7 @@ impl Inner {
         })
     }
 
-    pub fn claim_provider_events_for_kind(
+    pub(crate) fn claim_provider_events_for_kind(
         &self,
         schema: &str,
         provider_kind: &str,

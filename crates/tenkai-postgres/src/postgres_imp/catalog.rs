@@ -2,7 +2,11 @@ use super::*;
 use super::{Inner, pg};
 
 impl Inner {
-    pub fn get_environment(&self, schema: &str, id: &str) -> Result<Option<EnvironmentRecord>> {
+    pub(crate) fn get_environment(
+        &self,
+        schema: &str,
+        id: &str,
+    ) -> Result<Option<EnvironmentRecord>> {
         let id = id.to_owned();
         self.with_schema(schema, move |tx| {
             let row = tx
@@ -19,7 +23,7 @@ impl Inner {
         })
     }
 
-    pub fn list_environment_ids(&self, schema: &str) -> Result<Vec<String>> {
+    pub(crate) fn list_environment_ids(&self, schema: &str) -> Result<Vec<String>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query("SELECT id FROM environments ORDER BY id ASC", &[])
@@ -29,7 +33,7 @@ impl Inner {
     }
 
     /// Non-retired environment ids in stable order, served by `environments_active`.
-    pub fn list_active_environment_ids(&self, schema: &str) -> Result<Vec<String>> {
+    pub(crate) fn list_active_environment_ids(&self, schema: &str) -> Result<Vec<String>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query(
@@ -41,7 +45,7 @@ impl Inner {
         })
     }
 
-    pub fn put_environment(
+    pub(crate) fn put_environment(
         &self,
         schema: &str,
         environment: &EnvironmentRecord,
@@ -160,7 +164,7 @@ impl Inner {
         })
     }
 
-    pub fn publish_release(&self, schema: &str, release: &ReleaseRecord) -> Result<()> {
+    pub(crate) fn publish_release(&self, schema: &str, release: &ReleaseRecord) -> Result<()> {
         let release = release.clone();
         self.with_writer_schema(schema, move |tx| {
             tx.execute(
@@ -202,7 +206,7 @@ impl Inner {
         })
     }
 
-    pub fn get_release(&self, schema: &str, id: &str) -> Result<Option<ReleaseRecord>> {
+    pub(crate) fn get_release(&self, schema: &str, id: &str) -> Result<Option<ReleaseRecord>> {
         let id = id.to_owned();
         self.with_schema(schema, move |tx| {
             let row = tx

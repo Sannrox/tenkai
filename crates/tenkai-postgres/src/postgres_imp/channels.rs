@@ -2,7 +2,11 @@ use super::*;
 use super::{Inner, pg};
 
 impl Inner {
-    pub fn promote_channel(&self, schema: &str, channel: &ChannelRecord) -> Result<ChannelRecord> {
+    pub(crate) fn promote_channel(
+        &self,
+        schema: &str,
+        channel: &ChannelRecord,
+    ) -> Result<ChannelRecord> {
         let channel = channel.clone();
         self.with_writer_schema(schema, move |tx| {
             if tx

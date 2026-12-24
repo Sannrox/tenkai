@@ -103,7 +103,7 @@ fn postgres_fixture_matches(
 }
 
 impl Inner {
-    pub fn import_development_fixture(
+    pub(crate) fn import_development_fixture(
         &self,
         schema: &str,
         fixture: &tenkai::development_fixtures::PreparedDevelopmentFixture,

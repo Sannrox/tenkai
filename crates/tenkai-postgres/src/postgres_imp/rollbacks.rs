@@ -66,7 +66,7 @@ pub(crate) fn rollback_in(tx: &mut Transaction<'_>, id: &str) -> Result<Option<R
 }
 
 impl Inner {
-    pub fn create_rollback(
+    pub(crate) fn create_rollback(
         &self,
         schema: &str,
         owner: &str,
@@ -132,9 +132,9 @@ impl Inner {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "public signature; grouping the arguments would break its callers"
+        reason = "same arguments as the store method that calls it"
     )]
-    pub fn transition_rollback(
+    pub(crate) fn transition_rollback(
         &self,
         schema: &str,
         id: &str,
@@ -194,7 +194,7 @@ impl Inner {
         })
     }
 
-    pub fn pending_rollbacks(&self, schema: &str) -> Result<Vec<RollbackRecord>> {
+    pub(crate) fn pending_rollbacks(&self, schema: &str) -> Result<Vec<RollbackRecord>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query(

@@ -2,7 +2,7 @@ use super::*;
 use super::{Inner, pg};
 
 impl Inner {
-    pub fn claim_runtime_plan(
+    pub(crate) fn claim_runtime_plan(
         &self,
         schema: &str,
         environment: &str,
@@ -119,7 +119,7 @@ impl Inner {
         })
     }
 
-    pub fn record_runtime_progress(
+    pub(crate) fn record_runtime_progress(
         &self,
         schema: &str,
         plan_id: &str,
@@ -150,7 +150,7 @@ impl Inner {
         })
     }
 
-    pub fn runtime_progress(&self, schema: &str, plan_id: &str) -> Result<Option<String>> {
+    pub(crate) fn runtime_progress(&self, schema: &str, plan_id: &str) -> Result<Option<String>> {
         let plan_id = plan_id.to_owned();
         self.with_writer_schema(schema, move |tx| {
             Ok(tx
@@ -163,7 +163,7 @@ impl Inner {
         })
     }
 
-    pub fn renew_runtime_plan(
+    pub(crate) fn renew_runtime_plan(
         &self,
         schema: &str,
         plan_id: &str,
@@ -212,7 +212,7 @@ impl Inner {
         })
     }
 
-    pub fn complete_runtime_plan(
+    pub(crate) fn complete_runtime_plan(
         &self,
         schema: &str,
         plan_id: &str,

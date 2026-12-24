@@ -190,7 +190,7 @@ impl Inner {
 }
 
 impl Inner {
-    pub fn check_health(&self) -> Result<()> {
+    pub(crate) fn check_health(&self) -> Result<()> {
         self.worker.run(
             |client| {
                 client.query_one("SELECT 1", &[]).map_err(pg)?;

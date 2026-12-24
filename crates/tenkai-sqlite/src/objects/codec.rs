@@ -4,7 +4,7 @@ use super::*;
     clippy::expect_used,
     reason = "StoredObject holds only strings, integers, and a string-keyed map, so JSON encoding cannot fail"
 )]
-pub fn encode_object(object: &Object) -> String {
+pub(crate) fn encode_object(object: &Object) -> String {
     serde_json::to_string(&StoredObject::from_proto(object)).expect("object json")
 }
 
@@ -50,7 +50,7 @@ impl StoredObject {
     }
 }
 
-pub fn plan_record_to_object(record: &PlanRecord) -> AnyResult<Object> {
+pub(crate) fn plan_record_to_object(record: &PlanRecord) -> AnyResult<Object> {
     let mut plan: Plan = serde_json::from_str(&record.plan_json)?;
     plan.state = match record.status {
         PlanStatus::Computed => PlanState::Computed,
@@ -63,7 +63,7 @@ pub fn plan_record_to_object(record: &PlanRecord) -> AnyResult<Object> {
     plan.to_object()
 }
 
-pub fn environment_record_to_object(record: &EnvironmentRecord) -> AnyResult<Object> {
+pub(crate) fn environment_record_to_object(record: &EnvironmentRecord) -> AnyResult<Object> {
     if let Ok(stored) = serde_json::from_str::<StoredObject>(&record.configuration_json)
         && (stored.kind == KIND_ENVIRONMENT || stored.id == record.id)
     {
@@ -87,7 +87,7 @@ pub fn environment_record_to_object(record: &EnvironmentRecord) -> AnyResult<Obj
     })
 }
 
-pub fn release_record_to_object(record: &ReleaseRecord) -> AnyResult<Object> {
+pub(crate) fn release_record_to_object(record: &ReleaseRecord) -> AnyResult<Object> {
     if let Ok(stored) = serde_json::from_str::<StoredObject>(&record.descriptor_json)
         && (stored.kind == KIND_RELEASE || stored.id == record.id)
     {

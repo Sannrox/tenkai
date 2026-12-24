@@ -7,7 +7,7 @@ use crate::delivery_hold::{self, DeliveryHold, HoldScope};
 
 use super::execution_lease::{EnvironmentLease, inspect_environment_lease};
 
-pub const DEFAULT_REASON: &str = "apply cancelled";
+pub(super) const DEFAULT_REASON: &str = "apply cancelled";
 pub const ROLLBACK_REASON: &str = "rollback";
 const SKIP_DETAIL: &str = "not executed after apply cancelled";
 const CANCEL_DETAIL: &str = "deployment command interrupted: apply cancelled";

@@ -19,14 +19,14 @@ use sha2::{Digest as _, Sha256};
 
 /// A statement as sent: its base64 bytes and the raw signature over them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Signed {
+pub(crate) struct Signed {
     pub statement: String,
     pub signature: Vec<u8>,
 }
 
 /// A statement whose signature verified over its received bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Verified<T> {
+pub(crate) struct Verified<T> {
     pub statement: T,
     /// `sha256:<hex>` of the statement bytes as sent.
     pub digest: String,
@@ -34,7 +34,7 @@ pub struct Verified<T> {
 
 /// Why a signed statement was not accepted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Refusal {
+pub(crate) enum Refusal {
     #[error("the statement is not base64")]
     Encoding,
     #[error("the signature does not verify over the statement bytes")]
@@ -48,7 +48,7 @@ fn message(domain: &[u8], bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Serialize `statement` once and sign `domain || bytes` with `sign`.
-pub fn sign<T: Serialize>(
+pub(crate) fn sign<T: Serialize>(
     domain: &[u8],
     statement: &T,
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
@@ -63,7 +63,7 @@ pub fn sign<T: Serialize>(
 
 /// Decode the base64 `statement`, check `verify` over `domain || bytes`,
 /// and parse the bytes only once it holds.
-pub fn verify<T: DeserializeOwned>(
+pub(crate) fn verify<T: DeserializeOwned>(
     domain: &[u8],
     statement: &str,
     verify: impl FnOnce(&[u8]) -> bool,

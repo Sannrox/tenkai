@@ -2,7 +2,7 @@ use super::*;
 use super::{Inner, pg};
 
 impl Inner {
-    pub fn reserve_provider_event_sequence(
+    pub(crate) fn reserve_provider_event_sequence(
         &self,
         schema: &str,
         provider_kind: &str,
@@ -60,7 +60,7 @@ impl Inner {
         })
     }
 
-    pub fn bind_provider_event_collection_time(
+    pub(crate) fn bind_provider_event_collection_time(
         &self,
         schema: &str,
         provider_kind: &str,
@@ -90,7 +90,7 @@ impl Inner {
         })
     }
 
-    pub fn record_provider_failure(
+    pub(crate) fn record_provider_failure(
         &self,
         schema: &str,
         provider_kind: &str,
@@ -122,7 +122,7 @@ impl Inner {
         })
     }
 
-    pub fn mark_provider_event_delivered(
+    pub(crate) fn mark_provider_event_delivered(
         &self,
         schema: &str,
         provider_kind: &str,
@@ -151,7 +151,7 @@ impl Inner {
         })
     }
 
-    pub fn append_audit(&self, schema: &str, event: &AuditRecord) -> Result<()> {
+    pub(crate) fn append_audit(&self, schema: &str, event: &AuditRecord) -> Result<()> {
         if event.id.is_empty()
             || event.principal.is_empty()
             || event.operation.is_empty()
@@ -181,7 +181,7 @@ impl Inner {
         })
     }
 
-    pub fn audit_events(&self, schema: &str) -> Result<Vec<AuditRecord>> {
+    pub(crate) fn audit_events(&self, schema: &str) -> Result<Vec<AuditRecord>> {
         self.with_schema(schema, move |tx| {
             let rows = tx
                 .query(

@@ -18,7 +18,7 @@ use tenkai::spec_drift::{SPEC_DRIFT_CURRENT, SPEC_DRIFT_MODIFIED, SpecDriftObjec
 
 /// CLI adapter selected with `TENKAI_SOFTWARE_EXECUTOR=provision`.
 #[derive(Debug, Clone)]
-pub struct ProvisionExecutor {
+pub(crate) struct ProvisionExecutor {
     pub cli: ProvisionCli,
     pub binary: PathBuf,
 }
