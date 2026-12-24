@@ -909,7 +909,7 @@ pub(crate) enum SpokeStandbyCommand {
         /// Holder id of this process (`spoke-b` on the standby).
         #[arg(long)]
         holder: String,
-        /// Site environment whose lease in the restored store is the spoke writer lease.
+        /// Registered name of the site environment whose lease in the restored store is the spoke writer lease.
         #[arg(long)]
         environment: String,
         /// Restored spoke operational store (SQLite) to promote.

@@ -43,6 +43,10 @@ tenkaictl spoke-standby promote \
   --signing-key "$PROMOTION_SEED"
 ```
 
+`--environment` is the registered environment name, or its stored id. An
+unknown name is refused before the lock directory is claimed, so the corrected
+command can run at once.
+
 Promotion takes over the restored lease once the old writer's lease has
 lapsed, so the standby writes at the next generation. It is refused while
 that lease is still live. The signed statement is written next to the store
