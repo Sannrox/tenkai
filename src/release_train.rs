@@ -59,7 +59,7 @@ impl TrainChannel {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Profile {
+pub(crate) struct Profile {
     schema: String,
     name: String,
     components: Vec<Member>,

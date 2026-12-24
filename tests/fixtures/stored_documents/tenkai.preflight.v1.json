@@ -1,0 +1,1 @@
+{"schema":"tenkai.preflight.v1","key_id":"sha256:bf6d4b99d39cb1a4c8d6c8ea5c2ce196d9bbe3df31c9698f24d69d555b0dfa12","statement":{"environment":"production","checked_at":1700000000000,"passed":true,"checks":[{"check":"memory","passed":true,"reason":"8192 MiB available"}]},"signature":"entpNnyyJNFpk+rtwTYtUYAOQsakohVaAdceE8hkKwNBUrQcAzc6a0GQo4CcogkSaPhj96qcEs1hN8sUa+wOAQ=="}

@@ -1,0 +1,1 @@
+{"schema":"tenkai.instance-health.v1","environment":"production","instance":"ledger-a","artifact_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","observed_at_ms":1700000000000,"state":"warning","checks":[{"name":"disk","state":"warning","message":"81% used"}]}

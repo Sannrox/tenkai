@@ -20,10 +20,10 @@ use crate::providers::{
 use crate::storage::ProviderEventRecord;
 
 pub const FEEDBACK_WEBHOOK_KIND: &str = "feedback_webhook";
-const ENVELOPE_SCHEMA: &str = "tenkai.feedback_webhook.envelope.v1";
+pub(crate) const ENVELOPE_SCHEMA: &str = "tenkai.feedback_webhook.envelope.v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Envelope {
+pub(crate) struct Envelope {
     schema: String,
     url: String,
     secret_env: String,

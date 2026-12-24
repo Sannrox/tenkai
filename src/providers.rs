@@ -28,7 +28,7 @@ pub const TERMINAL_OUTCOME_SCHEMA: &str = "tenkai.terminal_outcome.v2";
 pub const TERMINAL_OUTCOME_SCHEMA_VERSION: &str = "2.0.0";
 /// Schema id of outcomes queued before 0.7.0. They still project for
 /// inspection.
-const LEGACY_TERMINAL_OUTCOME_SCHEMA: &str = "tenkai.terminal_outcome.v1";
+pub(crate) const LEGACY_TERMINAL_OUTCOME_SCHEMA: &str = "tenkai.terminal_outcome.v1";
 pub const OUTCOME_PROVIDER_KIND: &str = "outcome";
 const MAX_PROVIDER_EVENT_ID_BYTES: usize = 512;
 const MAX_PROVIDER_EVENT_PAYLOAD_BYTES: usize = 16 * 1024;

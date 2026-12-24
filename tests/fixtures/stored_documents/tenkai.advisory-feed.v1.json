@@ -1,0 +1,1 @@
+{"schema":"tenkai.advisory-feed.v1","generated_at":1700000000000,"advisories":[{"id":"TENKAI-2026-1","component":"openssl","range":"<3.0.8","severity":"high","issued_at":1699990000000}]}

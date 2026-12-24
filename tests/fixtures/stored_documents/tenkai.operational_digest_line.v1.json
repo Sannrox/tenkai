@@ -1,0 +1,1 @@
+{"schema":"tenkai.operational_digest_line.v1","sink":"operators","url":"smtp:operators","event":"plan.held","environment":"production","resource":"tenkai:plan:1","code":"environment"}

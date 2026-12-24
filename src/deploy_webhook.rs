@@ -286,7 +286,7 @@ pub struct DeployWebhookPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DeployWebhookEnvelope {
+pub(crate) struct DeployWebhookEnvelope {
     schema: String,
     url: String,
     secret_env: String,
