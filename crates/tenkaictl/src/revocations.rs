@@ -32,7 +32,7 @@ pub(crate) fn run(command: &RevocationsCommand) -> Result<()> {
                 },
                 &tenkai::signer::open_key("revocations sign --signing-key", signing_key)?,
             )?;
-            std::fs::write(out, serde_json::to_vec_pretty(&list)?)
+            tenkai::atomic_state::write_file(out, &serde_json::to_vec_pretty(&list)?, None)
                 .with_context(|| format!("writing {}", out.display()))?;
             println!(
                 "signed key revocations sequence {sequence} ({} keys) by {}",

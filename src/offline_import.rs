@@ -761,7 +761,7 @@ pub fn mark_announced(staging: &Path, job: &ImportJob) -> Result<bool> {
     if current.started_at_ms != job.started_at_ms || current.state != ImportState::Failed {
         return Ok(false);
     }
-    std::fs::write(announced_marker(&jobs, &current), b"")
+    crate::atomic_state::write_file(&announced_marker(&jobs, &current), b"", None)
         .context("recording an announced import failure")?;
     Ok(true)
 }

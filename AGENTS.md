@@ -52,8 +52,9 @@ repository-only operating Skill.
   and an `#[expect]` without a reason. Modules that deny
   `clippy::disallowed_methods` take time from `tenkai::clock::Clock`;
   `clippy.toml` lists the raw reads they refuse. A second list,
-  `scripts/clippy-outbound/clippy.toml`, refuses raw HTTP clients in all library
-  and binary code: build them with `tenkai::outbound_tls`.
+  `scripts/clippy-wrappers/clippy.toml`, refuses raw calls that have a wrapper in
+  all library and binary code: build HTTP clients with `tenkai::outbound_tls`,
+  and replace files with `tenkai::atomic_state`.
 - `make test` runs the default test suite.
 - `make validate` runs every `scripts/validate-*.sh` (format, clippy, shell,
   diff, make dry-run, shared agent-kit stubs, rust filenames, secrets, relative

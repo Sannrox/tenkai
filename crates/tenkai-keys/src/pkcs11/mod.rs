@@ -680,6 +680,7 @@ const TEST_SO_PIN: &str = "1234";
 #[cfg(feature = "test-support")]
 #[expect(
     clippy::expect_used,
+    clippy::disallowed_methods,
     unsafe_code,
     reason = "test support: a broken software-token setup must stop the test process"
 )]

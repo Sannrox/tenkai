@@ -295,6 +295,10 @@ impl SoftwareExecutor for ProvisionExecutor {
         tenkai::provision::admit_locking_backend(&request.workdir)?;
         self.init(request, stop)?;
         let path = Self::plan_file(request);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a scratch copy of the saved plan, removed after this one command"
+        )]
         std::fs::write(&path, saved_plan).with_context(|| format!("writing {}", path.display()))?;
         let result = self.run(
             request,
@@ -331,6 +335,10 @@ impl SoftwareExecutor for ProvisionExecutor {
     ) -> Result<ProvisionSummary> {
         validate_request(request)?;
         let path = Self::plan_file(request);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a scratch copy of the saved plan, removed after this one command"
+        )]
         std::fs::write(&path, saved_plan).with_context(|| format!("writing {}", path.display()))?;
         let summary = self.show_summary(request, &path);
         let _ = std::fs::remove_file(&path);

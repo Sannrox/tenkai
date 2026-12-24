@@ -52,6 +52,10 @@ pub(super) fn validate_plan_approval_filename(plan_id: &str) -> Result<()> {
 }
 
 impl RemoteApprovalFiles {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a private scratch directory, removed after the approval is read"
+    )]
     pub fn materialize(
         approval: &MigrationApprovalEnvelope,
         trust_roots: &TrustRoots,

@@ -1027,7 +1027,7 @@ pub fn write_evidence(path: &Path, evidence: &Evidence) -> Result<()> {
             .with_context(|| format!("creating {}", parent.display()))?;
     }
     let encoded = serde_json::to_vec_pretty(evidence)?;
-    std::fs::write(path, encoded)
+    crate::atomic_state::write_file(path, &encoded, None)
         .with_context(|| format!("writing spoke-standby drill evidence {}", path.display()))?;
     Ok(())
 }
@@ -1037,7 +1037,6 @@ mod tests {
     use super::*;
     use crate::storage::MemoryCatalogGraph;
     use ed25519_dalek::SigningKey;
-    use std::os::unix::fs::PermissionsExt as _;
     use std::path::PathBuf;
 
     const TTL: Duration = Duration::from_secs(15);
@@ -1076,8 +1075,7 @@ mod tests {
 
     fn write_seed(dir: &Path) -> PathBuf {
         let path = dir.join("seed");
-        std::fs::write(&path, [9u8; 32]).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::atomic_state::write_file(&path, &[9u8; 32], Some(0o600)).unwrap();
         path
     }
 
@@ -1194,26 +1192,28 @@ mod tests {
     fn load_rejects_three_members_and_zero_interval() {
         let dir = tmp_root("profile");
         let path = dir.join("profile.toml");
-        std::fs::write(
+        crate::atomic_state::write_file(
             &path,
-            r#"
+            br#"
 version = 1
 members = 3
 backup_interval_ms = 1000
 promotion = "manual"
 "#,
+            None,
         )
         .unwrap();
         let err = SpokeStandbyProfile::load(&path).unwrap_err();
         assert!(err.to_string().contains("members must be 1 or 2"), "{err}");
-        std::fs::write(
+        crate::atomic_state::write_file(
             &path,
-            r#"
+            br#"
 version = 1
 members = 2
 backup_interval_ms = 0
 promotion = "manual"
 "#,
+            None,
         )
         .unwrap();
         let err = SpokeStandbyProfile::load(&path).unwrap_err();

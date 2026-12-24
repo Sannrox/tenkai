@@ -7,8 +7,9 @@ disallowed-methods = [
   { path = "std::time::Instant::now", reason = "read the injected tenkai::clock::Clock instead" },
   { path = "std::time::Instant::elapsed", reason = "reads the system clock; use tenkai::clock::Clock::since" },
   { path = "tenkai::now_millis", reason = "read the injected tenkai::clock::Clock instead" },
-  # Raw HTTP clients (#1661). Keep equal to scripts/clippy-outbound/clippy.toml,
-  # which refuses them in all library and binary code.
+  # Raw HTTP clients (#1661). Keep these and the file writes below equal to
+  # scripts/clippy-wrappers/clippy.toml, which refuses them in all library and
+  # binary code.
   { path = "reqwest::Client::builder", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
   { path = "reqwest::Client::new", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
   { path = "reqwest::ClientBuilder::new", reason = "build it with tenkai::outbound_tls::client, which applies the outbound trust" },
@@ -17,4 +18,8 @@ disallowed-methods = [
   { path = "reqwest::blocking::Client::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
   { path = "reqwest::blocking::ClientBuilder::new", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
   { path = "reqwest::blocking::get", reason = "build it with tenkai::outbound_tls::blocking_client, which applies the outbound trust" },
+  # Raw file replacement (#1660).
+  { path = "std::fs::write", reason = "replace the file with tenkai::atomic_state::write_file, which a crash cannot leave partial; a write that may be partial states why in `#[expect]`" },
+  # `allow-invalid`: the path exists only in crates with tokio's `fs` feature.
+  { path = "tokio::fs::write", allow-invalid = true, reason = "replace the file with tenkai::atomic_state::write_file, which a crash cannot leave partial; a write that may be partial states why in `#[expect]`" },
 ]

@@ -221,6 +221,10 @@ fn write_placeholder_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         })?;
     }
     if path.exists() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the existing file keeps its inode and mode; a rename would replace both"
+        )]
         std::fs::write(path, bytes).map_err(|error| {
             StoreError::AdapterUnavailable(format!(
                 "writing memory store placeholder {}: {error}",

@@ -127,7 +127,8 @@ pub fn write_verified(path: &Path, bundle: &RecoveryBundle) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
+    crate::atomic_state::write_file(path, &bytes, None)
+        .with_context(|| format!("writing {}", path.display()))?;
     Ok(())
 }
 

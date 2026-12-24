@@ -395,8 +395,7 @@ impl Home {
         if pending.to != pending.from {
             let failed = self.versions().join(&pending.to).join(FAILED);
             if !failed.exists() {
-                std::fs::write(&failed, b"")?;
-                sync_dir(&self.versions().join(&pending.to))?;
+                crate::atomic_state::write_file(&failed, b"", None)?;
             }
         }
         if self.current()?.as_deref() != Some(pending.from.as_str()) {

@@ -55,6 +55,10 @@ pub fn init_dev_keys(dir: &Path) -> Result<PathBuf> {
     ensure_key_file(&dir.join(APPROVAL_KEY_FILE))?;
     let readme = dir.join("README.txt");
     if !readme.exists() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an explanatory text file nothing reads back"
+        )]
         fs::write(
             &readme,
             format!(
@@ -622,6 +626,10 @@ pub(crate) async fn publish_signed_product(
 
     let dir = root.join(version);
     fs::create_dir_all(&dir)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a throwaway drill product, published right after"
+    )]
     fs::write(
         dir.join("tenkai.toml"),
         format!(

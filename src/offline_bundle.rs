@@ -1404,7 +1404,7 @@ impl ReceiptEnvelope {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating receipt directory {}", parent.display()))?;
         }
-        std::fs::write(path, bytes)
+        crate::atomic_state::write_file(path, &bytes, None)
             .with_context(|| format!("writing offline receipt {}", path.display()))?;
         Ok(())
     }
