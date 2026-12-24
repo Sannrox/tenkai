@@ -520,7 +520,9 @@ pub fn verify_publication(
     }
     validate_all(artifacts)?;
     let Some(registry) = registry else {
-        bail!("live artifact registry required when a release names OCI artifacts");
+        bail!(
+            "a release that names OCI artifacts needs an artifact store to verify them; set TENKAI_OCI_STORE on the host that publishes"
+        );
     };
     for artifact in artifacts {
         registry.verify(artifact)?;

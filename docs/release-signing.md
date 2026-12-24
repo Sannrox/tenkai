@@ -94,8 +94,11 @@ snapshot or modifying the catalog.
 When a release names OCI artifacts, each `[[artifacts]]` entry must include
 `registry`, `repository`, `digest`, and `media_type`. Publication verifies the
 declared digest against a live registry adapter (`TENKAI_OCI_STORE` for the
-filesystem adapter). Unresolvable or mismatched bytes fail closed and name the
-digest. The Catalog stores the reference; it is not a second registry.
+filesystem adapter). The store that counts is the one on the host that
+publishes: a server checks its own, never the client's. It holds each blob at
+`<registry>/<repository>/sha256-<hex>`. Unresolvable or mismatched bytes fail
+closed and name the digest. The Catalog stores the reference; it is not a
+second registry.
 
 An entry may also declare the artifact's SBOM:
 

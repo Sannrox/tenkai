@@ -1835,6 +1835,8 @@ impl ManagementOperations {
                     management_lifecycle::remote_catalog_state_dir()
                         .map_err(map_lifecycle_error)?,
                 ),
+                artifact_registry: crate::oci_artifact::selected_registry()
+                    .map_err(map_catalog_error)?,
                 ..Default::default()
             },
         )
@@ -5987,6 +5989,73 @@ mod tests {
             workdir.display()
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// #1690: the server checks declared artifact digests against its own
+    /// store, and publishes nothing when one is missing or altered.
+    #[tokio::test]
+    async fn publish_release_verifies_artifacts_in_the_server_store() {
+        use sha2::{Digest as _, Sha256};
+        let root = std::env::temp_dir().join(format!(
+            "tenkai-publish-oci-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let artifact = crate::oci_artifact::OciArtifactRef {
+            registry: "registry.example".into(),
+            repository: "edge/api".into(),
+            digest: format!("sha256:{:x}", Sha256::digest(b"image")),
+            media_type: "application/vnd.oci.image.manifest.v1+json".into(),
+            sbom: None,
+        };
+        let manifest = root.join("tenkai.toml");
+        std::fs::write(
+            &manifest,
+            format!(
+                "[product]\nname = \"api\"\nversion = \"1.0.0\"\n\n[deploy]\ninstall = \"true\"\n\n\
+                 [[artifacts]]\nregistry = \"{}\"\nrepository = \"{}\"\ndigest = \"{}\"\nmedia_type = \"{}\"\n",
+                artifact.registry, artifact.repository, artifact.digest, artifact.media_type
+            ),
+        )
+        .unwrap();
+        let (signature, trust) = (root.join("signature.json"), root.join("trust-roots.toml"));
+        crate::dev_sign::sign_release(&root.join("keys"), &manifest, &signature, &trust).unwrap();
+        let request =
+            crate::management_lifecycle::load_publish_request(&manifest, &signature, &trust)
+                .unwrap();
+        let ops = catalog_ops(&root, grant_auth([DeliveryCapability::Publish], [])).await;
+        let credential = grant_credential();
+        let store = root.join("oci");
+        let blob = store
+            .join("registry.example/edge/api")
+            .join(artifact.digest.replace(':', "-"));
+
+        {
+            let _unset = crate::host_env::overlay::set([("TENKAI_OCI_STORE", None)]);
+            let refused = ops.publish_release(&credential, request.clone()).await;
+            let refused = format!("{:?}", refused.unwrap_err());
+            assert!(refused.contains("TENKAI_OCI_STORE"), "{refused}");
+        }
+        let _store = crate::host_env::overlay::set([("TENKAI_OCI_STORE", Some(store.as_os_str()))]);
+        for altered in [false, true] {
+            if altered {
+                std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+                std::fs::write(&blob, b"altered").unwrap();
+            }
+            let refused = ops.publish_release(&credential, request.clone()).await;
+            let refused = format!("{:?}", refused.unwrap_err());
+            assert!(refused.contains(&artifact.digest), "{refused}");
+            assert!(!refused.contains(store.to_str().unwrap()), "{refused}");
+        }
+        let release = crate::ontology::release_id("api", "1.0.0");
+        let mut ctx = ops.application_ctx().unwrap();
+        assert!(ctx.get(&release).await.unwrap().is_none());
+
+        std::fs::write(&blob, b"image").unwrap();
+        ops.publish_release(&credential, request).await.unwrap();
+        assert!(ctx.get(&release).await.unwrap().is_some());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
