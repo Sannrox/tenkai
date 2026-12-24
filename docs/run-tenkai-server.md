@@ -73,6 +73,8 @@ export TENKAI_MANAGEMENT_TOKEN='replace-from-secret-store'
 export TENKAI_RUNTIME_TOKENS='{"runtime-token":"prod"}'
 # Host-owned release signing roots; remote publish never trusts caller-supplied roots.
 export TENKAI_RELEASE_TRUST_ROOTS=/etc/tenkai/release-trust.toml
+# Once per database, and again after an upgrade; remote publish is refused until then.
+tenkaictl --database .tenkai-state/tenkai.db init
 cargo run --bin tenkai-server -- --database .tenkai-state/tenkai.db
 
 # In another shell, request an immediate server-side tick.
@@ -147,6 +149,8 @@ Group=tenkai
 # `sudo tenkaictl`. Copy that value into TENKAI_MANAGEMENT_TOKEN here;
 # systemd injects it. Do not point TENKAI_MANAGEMENT_TOKEN_FILE at the
 # root-only token: this unit runs as `tenkai` and cannot read it.
+# Set TENKAI_RELEASE_TRUST_ROOTS here too, to a file `tenkai` can read;
+# remote `publish` and `ship` are refused without it.
 EnvironmentFile=/etc/tenkai/server.env
 StateDirectory=tenkai
 ExecStart=/usr/local/bin/tenkai-server \
@@ -164,6 +168,15 @@ NoNewPrivileges=true
 [Install]
 WantedBy=multi-user.target
 ```
+
+Initialise the database once, as the service user, and again after an upgrade:
+
+```bash
+sudo -u tenkai tenkaictl --database /var/lib/tenkai/tenkai.db init
+```
+
+The server starts and reports ready without it, but refuses `publish` and
+`ship`, naming `tenkaictl init`, before anything is published.
 
 A stop cancels an in-flight deploy command under its fence, so
 `TimeoutStopSec` only has to cover the current tick recording that outcome; the

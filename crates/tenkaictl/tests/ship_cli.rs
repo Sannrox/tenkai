@@ -234,6 +234,29 @@ fn a_remote_ship_moves_the_channel_on_the_server() {
     assert!(plan.contains(&version), "{plan}");
 }
 
+/// #1707: a server without the promotion schema refuses the shipment before it
+/// publishes, instead of leaving a release on no channel.
+#[test]
+fn a_remote_ship_to_an_uninitialised_server_publishes_nothing() {
+    let cli = CliDrill::new("tenkai-ship-uninitialised", TOKEN, &[]);
+    let manifest = manifest(&cli);
+    let key = release_key(&cli);
+    let server = remote::Remote::start_with(
+        &cli,
+        TOKEN,
+        &[("TENKAI_RELEASE_TRUST_ROOTS", cli.release_trust.as_path())],
+    );
+    let mut args = ship_args(&manifest, &key, &cli.release_trust);
+    args.extend(["--source-uri", "https://git.example.com/team/app"]);
+    args.extend(["--revision", "abc", "--version", "1.0.0"]);
+    let refused = server.fail(&args);
+    assert!(refused.contains("run `tenkaictl init`"), "{refused}");
+
+    // The same version can still ship, so the refusal published nothing.
+    cli.ok(&["init"]);
+    assert_eq!(shipped(&server.ok(&args)), "1.0.0");
+}
+
 /// `env add staging --auto-approve` on a host whose roots are already set.
 fn auto_approve(cli: &CliDrill, extra: &[&str]) -> (bool, String) {
     let output = cli

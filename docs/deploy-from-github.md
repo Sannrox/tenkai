@@ -42,6 +42,9 @@ and refuses to run when that token is set. The runner holds the client secret
 as an environment-protected secret. The Tenkai server still only verifies the
 access token. The step takes no signing key: sign the manifest first.
 
+The server's database must be initialised first; see
+[install a server host](run-tenkai-server.md#install-a-server-host).
+
 Grant the CI client's group `capabilities = ["publish"]`, optional
 `channels = ["stable"]`, and `kind = "service"`. See
 [configure server authentication](configure-server-authentication.md#ci-client-credentials-login)
