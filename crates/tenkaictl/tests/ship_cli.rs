@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use base64::Engine as _;
-use tenkai::signer::ContentSigner as _;
+use tenkai::plan_approval::{TrustRootKind, TrustRoots};
 
 #[allow(dead_code)]
 mod common;
@@ -101,44 +100,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-/// Let `staging` approve its own plans with a key scoped to it.
-fn approve_automatically(cli: &CliDrill) {
-    let seed = cli.keys.join("approval.ed25519");
-    let key = tenkai::signer::open_key("test", &seed).unwrap();
-    fs::write(
-        &cli.approval_trust,
-        format!(
-            "version = 1\n[[signers]]\nkey_id = \"{}\"\nidentity = \"staging-auto\"\n\
-             public_key = \"{}\"\nenvironments = [\"staging\"]\nproviders = [\"builtin-auto\"]\n",
-            key.key_id(),
-            base64::engine::general_purpose::STANDARD.encode(key.public_key()),
-        ),
-    )
-    .unwrap();
-    let policy = cli.root.join("policy.toml");
-    fs::write(
-        &policy,
-        format!(
-            "version = 1\nmode = \"auto\"\nttl_ms = 3600000\nauto_signer_key = \"{}\"\n",
-            seed.display()
-        ),
-    )
-    .unwrap();
-    cli.ok(&["env", "add", "staging"]);
-    cli.ok(&[
-        "env",
-        "approval-policy",
-        "set",
-        "staging",
-        policy.to_str().unwrap(),
-    ]);
-}
-
-fn reconcile(cli: &CliDrill) -> (bool, String) {
+/// One tick of a host whose plan-approval roots are at `trust`.
+fn reconcile(cli: &CliDrill, trust: &Path) -> (bool, String) {
     let output = cli
         .command(&["reconcile", "--once"])
         .env("TENKAI_PLAN_APPROVAL_DIR", &cli.approvals)
-        .env("TENKAI_PLAN_APPROVAL_TRUST_ROOTS", &cli.approval_trust)
+        .env("TENKAI_PLAN_APPROVAL_TRUST_ROOTS", trust)
         .output()
         .unwrap();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
@@ -162,7 +129,8 @@ fn unattended_builds_converge_and_a_failed_one_restores_its_predecessor() {
     );
     git(source, &["add", "."]);
     git(source, &["commit", "-qm", "app"]);
-    approve_automatically(&cli);
+    cli.ok(&["env", "add", "staging", "--auto-approve"]);
+    let trust = cli.root.join("plan-approval-trust.toml");
     let checked_in = fs::read(&manifest).unwrap();
     let key = release_key(&cli);
     let args = ship_args(&manifest, &key, &cli.release_trust);
@@ -170,7 +138,7 @@ fn unattended_builds_converge_and_a_failed_one_restores_its_predecessor() {
 
     let first = shipped(&cli.ok(&args));
     cli.ok(&["env", "subscribe", "staging", "app=nightly"]);
-    let (ok, text) = reconcile(&cli);
+    let (ok, text) = reconcile(&cli, &trust);
     assert!(ok, "{text}");
     assert_eq!(live(), first);
     let evidence = cli.ok(&["release", "inspect", &format!("app@{first}")]);
@@ -181,7 +149,7 @@ fn unattended_builds_converge_and_a_failed_one_restores_its_predecessor() {
     std::thread::sleep(Duration::from_millis(1100));
     let second = shipped(&cli.ok(&args));
     assert_ne!(second, first);
-    let (ok, text) = reconcile(&cli);
+    let (ok, text) = reconcile(&cli, &trust);
     assert!(ok, "{text}");
     assert_eq!(live(), second);
     assert_eq!(fs::read(&manifest).unwrap(), checked_in);
@@ -190,7 +158,7 @@ fn unattended_builds_converge_and_a_failed_one_restores_its_predecessor() {
     let broken = shipped(&cli.ok(&[&args[..], &["--version", "0.1.1"]].concat()));
     assert_eq!(broken, "0.1.1");
     fs::write(cli.root.join("bad"), &broken).unwrap();
-    let (ok, text) = reconcile(&cli);
+    let (ok, text) = reconcile(&cli, &trust);
     assert!(!ok, "{text}");
     assert_eq!(live(), second, "{text}");
 }
@@ -264,4 +232,182 @@ fn a_remote_ship_moves_the_channel_on_the_server() {
     cli.ok(&["env", "subscribe", "staging", "app=nightly"]);
     let plan = cli.ok(&["plan", "--env", "staging"]);
     assert!(plan.contains(&version), "{plan}");
+}
+
+/// `env add staging --auto-approve` on a host whose roots are already set.
+fn auto_approve(cli: &CliDrill, extra: &[&str]) -> (bool, String) {
+    let output = cli
+        .command(&[&["env", "add", "staging", "--auto-approve"], extra].concat())
+        .env("TENKAI_PLAN_APPROVAL_TRUST_ROOTS", &cli.approval_trust)
+        .output()
+        .unwrap();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    (output.status.success(), text)
+}
+
+/// #1687: migrations wait until the policy opts in, and nothing an operator
+/// set, edited or took away is replaced.
+#[test]
+fn automatic_approval_keeps_operator_choices() {
+    let cli = drill("auto-approve");
+    let manifest = manifest(&cli);
+    tenkai::dev_sign::write_dev_trust_roots(&cli.keys, &cli.release_trust, &cli.approval_trust)
+        .unwrap();
+    let human = format!(
+        "# on call\n{}",
+        fs::read_to_string(&cli.approval_trust).unwrap()
+    );
+    fs::write(&cli.approval_trust, &human).unwrap();
+    let state = cli.root.join("auto-approval");
+    let policy = state.join("staging.policy.toml");
+    let key = state.join("staging.ed25519");
+
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(ok, "{text}");
+    let trusted = fs::read_to_string(&cli.approval_trust).unwrap();
+    assert!(trusted.starts_with(human.trim_end()), "{trusted}");
+    let roots = TrustRoots::load(&cli.approval_trust, TrustRootKind::PlanApproval).unwrap();
+    assert_eq!(roots.signers.len(), 2);
+    assert_eq!(roots.signers[1].environments, ["staging"]);
+    assert_eq!(roots.signers[1].providers, ["builtin-auto"]);
+
+    let release = release_key(&cli);
+    let args = ship_args(&manifest, &release, &cli.release_trust);
+    let live = || fs::read_to_string(cli.root.join("live")).unwrap();
+    let ship = |version| {
+        shipped(
+            &cli.ok(&[
+                &args[..],
+                &[
+                    "--version",
+                    version,
+                    "--source-uri",
+                    "https://git.example.com/app",
+                    "--revision",
+                    "abc",
+                ],
+            ]
+            .concat()),
+        )
+    };
+    ship("0.1.0");
+    cli.ok(&["env", "subscribe", "staging", "app=nightly"]);
+    let (ok, text) = reconcile(&cli, &cli.approval_trust);
+    assert!(ok, "{text}");
+    assert_eq!(live(), "0.1.0");
+
+    let envelope = fs::read_dir(&cli.approvals).unwrap().next().unwrap();
+    let approval: serde_json::Value =
+        serde_json::from_slice(&fs::read(envelope.unwrap().path()).unwrap()).unwrap();
+    assert_eq!(approval["key_id"], roots.signers[1].key_id);
+    assert_eq!(approval["statement"]["policy_provider"], "builtin-auto");
+    let digest = tenkai::approval_policy::ApprovalPolicy::load(&policy)
+        .unwrap()
+        .digest()
+        .unwrap();
+    assert_eq!(approval["statement"]["policy_digest"], digest);
+
+    let plain = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!("{plain}[delivery]\nhas_migration = true\n"),
+    )
+    .unwrap();
+    ship("0.2.0");
+    let (_, text) = reconcile(&cli, &cli.approval_trust);
+    assert_eq!(live(), "0.1.0", "{text}");
+
+    let written = fs::read_to_string(&policy).unwrap();
+    let (ok, text) = auto_approve(&cli, &["--approve-migrations"]);
+    assert!(
+        !ok && text.contains("auto_approve_migrations = true"),
+        "{text}"
+    );
+    assert_eq!(fs::read_to_string(&policy).unwrap(), written);
+    fs::write(
+        &policy,
+        format!("{written}auto_approve_migrations = true\n"),
+    )
+    .unwrap();
+    let (ok, text) = reconcile(&cli, &cli.approval_trust);
+    assert!(ok, "{text}");
+    assert_eq!(live(), "0.2.0", "{text}");
+
+    let files = || [&policy, &key, &cli.approval_trust].map(|path| fs::read(path).unwrap());
+    let before = files();
+    let (ok, text) = auto_approve(&cli, &["--approve-migrations"]);
+    assert!(ok, "{text}");
+    assert_eq!(files(), before);
+
+    fs::write(&cli.approval_trust, &human).unwrap();
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(!ok && text.contains("does not trust"), "{text}");
+    assert_eq!(fs::read_to_string(&cli.approval_trust).unwrap(), human);
+    let by_hand = text.split_once("again:\n\n").unwrap().1;
+    fs::write(&cli.approval_trust, by_hand).unwrap();
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(ok, "{text}");
+    fs::remove_file(&key).unwrap();
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(!ok && text.contains("was removed"), "{text}");
+    assert!(!key.exists());
+    fs::remove_file(&policy).unwrap();
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(!ok && text.contains("approval-policy clear"), "{text}");
+    assert!(!policy.exists());
+
+    // A new key never joins the entry of the one it replaces.
+    fs::write(&cli.approval_trust, &trusted).unwrap();
+    cli.ok(&["env", "approval-policy", "clear", "staging"]);
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(!ok && text.contains("already trusts another key"), "{text}");
+    assert_eq!(fs::read_to_string(&cli.approval_trust).unwrap(), trusted);
+    fs::write(&cli.approval_trust, &human).unwrap();
+    let (ok, text) = auto_approve(&cli, &[]);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn automatic_approval_creates_no_key_where_it_is_refused() {
+    let cli = drill("auto-approve-refused");
+    let production = cli.root.join("production.toml");
+    fs::write(
+        &production,
+        "version = 1\nclass = \"production\"\n[key_provider]\nkind = \"pkcs11\"\n",
+    )
+    .unwrap();
+    let add = ["env", "add", "staging", "--auto-approve"];
+    let profile = ["--deploy-profile", production.to_str().unwrap()];
+    let refused = cli.fail(&[&add[..], &profile].concat());
+    assert!(
+        refused.contains("keeps its key in a seed file"),
+        "{refused}"
+    );
+    let remote = remote::Remote::start(&cli, TOKEN);
+    let refused = remote.fail(&add);
+    assert!(refused.contains("--target embedded"), "{refused}");
+    assert!(!cli.root.join("auto-approval/staging.ed25519").exists());
+    assert!(!cli.root.join("plan-approval-trust.toml").exists());
+}
+
+/// Hosts that share one trust file never drop each other's entry.
+#[test]
+fn concurrent_setups_keep_every_trust_entry() {
+    let hosts = ["one", "two", "three", "four"].map(|name| drill(&format!("shared-{name}")));
+    let trust = hosts[0].root.join("shared-trust.toml");
+    let running: Vec<_> = hosts
+        .iter()
+        .enumerate()
+        .map(|(index, cli)| {
+            cli.command(&["env", "add", &format!("site-{index}"), "--auto-approve"])
+                .env("TENKAI_PLAN_APPROVAL_TRUST_ROOTS", &trust)
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for mut child in running {
+        assert!(child.wait().unwrap().success());
+    }
+    let roots = TrustRoots::load(&trust, TrustRootKind::PlanApproval).unwrap();
+    assert_eq!(roots.signers.len(), hosts.len());
 }

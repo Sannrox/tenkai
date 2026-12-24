@@ -2,6 +2,7 @@
 
 mod args;
 mod authorization;
+mod auto_approval;
 mod bundle_args;
 mod catalog_args;
 mod client_config;

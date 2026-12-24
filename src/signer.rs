@@ -286,6 +286,24 @@ pub fn open_key(family: &str, setting: &Path) -> Result<KeySigner> {
     open_key_under(DEPLOY_PROFILE.get(), family, setting)
 }
 
+/// [`open_key`] for the seed file at `path`, minting it (mode `0600`) when
+/// nothing is there. An existing key is never replaced. A bound production
+/// profile refuses before anything is written. The caller serializes callers
+/// that may mint the same path.
+pub fn open_or_create_seed_file(family: &str, path: &Path) -> Result<KeySigner> {
+    if let Some(profile) = DEPLOY_PROFILE.get() {
+        admit(profile, SignerKind::File)
+            .with_context(|| format!("{family} keeps its key in a seed file"))?;
+    }
+    if let Err(error) = std::fs::symlink_metadata(path)
+        && error.kind() == std::io::ErrorKind::NotFound
+    {
+        crate::atomic_state::write_file(path, &random_seed()?, Some(0o600))
+            .with_context(|| format!("creating signer key {}", path.display()))?;
+    }
+    open_key(family, path)
+}
+
 /// [`open_key`] under an explicit `profile`.
 fn open_key_under(
     profile: Option<&DeployProfile>,
@@ -769,7 +787,7 @@ fn random_seed() -> Result<[u8; 32]> {
     let mut seed = [0_u8; 32];
     SystemRandom::new()
         .fill(&mut seed)
-        .map_err(|_| anyhow::anyhow!("generating lab signer seed"))?;
+        .map_err(|_| anyhow::anyhow!("generating signer seed"))?;
     Ok(seed)
 }
 

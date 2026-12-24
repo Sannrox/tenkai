@@ -73,9 +73,10 @@ The environment name is also the namespace in-cluster releases land in, so
 it must be a valid namespace name. The cluster release refuses `tenkai-system`
 and `kube-*`: those namespaces hold credentials Tenkai must not administer.
 
-To let in-cluster releases converge without a person, give the environment an
-[unattended approval policy](plan-approval.md#unattended-approval-policy)
-with `mode = "auto"`. Host steps are never approved this way: the server
+To let in-cluster releases converge without a person, add `--auto-approve` to
+`env add` ([unattended approval policy](plan-approval.md#unattended-approval-policy)).
+It prints the two `TENKAI_PLAN_APPROVAL_*` values for the server settings
+below. Host steps are never approved this way: the server
 never approves a plan with a host step itself, and the host applier counts
 only approvers from its own root-owned policy.
 

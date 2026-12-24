@@ -407,9 +407,16 @@ pub(crate) async fn run(
                     name,
                     description,
                     connectivity,
+                    auto_approve,
+                    approve_migrations: _,
                     reason,
                 },
         } => {
+            if auto_approve {
+                bail!(
+                    "--auto-approve creates a private key on the Tenkai host; run it there with --target embedded"
+                );
+            }
             crate::remote_env_config::register(
                 &client,
                 &name,

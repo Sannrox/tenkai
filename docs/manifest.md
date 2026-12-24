@@ -28,7 +28,7 @@ op = "lte"
 threshold = 0.01
 
 [delivery]
-has_migration = false            # schema or data migration; auto policy stays human
+has_migration = false            # schema or data migration; needs a human unless the policy opts in
 changes_identity_config = false  # identity-provider realm/client change; same
 ```
 
@@ -216,8 +216,9 @@ for `[config.presets]`. See
 
 Optional `[delivery]` flags are part of the signed manifest. Both default to
 `false`. Changing them for an already-published version is rejected; bump
-`product.version`. Unattended auto approval always requires a human when
-either flag is true; see [plan approval](plan-approval.md#unattended-approval-policy).
+`product.version`. Unattended auto approval requires a human when either flag
+is true, unless the environment's policy
+[approves migrations](plan-approval.md#approve-migrations).
 
 ## Immutability
 

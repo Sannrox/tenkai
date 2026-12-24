@@ -29,6 +29,16 @@ pub(crate) enum EnvCommand {
         /// Connectivity class to set on registration (connected, intermittent, isolated).
         #[arg(long)]
         connectivity: Option<String>,
+        /// Let releases reach this environment without a person approving each
+        /// plan. Creates a signing key that can approve only here, trusts it,
+        /// and sets an automatic approval policy. Run it on the Tenkai host,
+        /// as the user Tenkai runs as.
+        #[arg(long)]
+        auto_approve: bool,
+        /// Also approve releases that declare a migration. Rolling back the
+        /// software does not undo a migration.
+        #[arg(long, requires = "auto_approve")]
+        approve_migrations: bool,
         /// Why the environment is registered; required with --target remote.
         #[arg(long)]
         reason: Option<String>,
