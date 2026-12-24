@@ -66,3 +66,4 @@
 - [0064 — Tenkai stands alone](0064-tenkai-stands-alone.md)
 - [0065 — Model the hub writer lease; do not simulate the reconcile tick](0065-model-the-hub-writer-lease.md) (Proposed)
 - [0066 — Model spoke standby promotion; fence applies with the promoted generation](0066-model-spoke-standby-promotion.md) (Proposed)
+- [0067 — Simulate spoke promotion with seeded schedules; do not simulate the hub](0067-simulate-spoke-promotion.md) (Proposed)
