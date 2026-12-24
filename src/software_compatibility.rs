@@ -309,7 +309,7 @@ impl std::fmt::Display for CompatibilityFailure {
                 dependent,
             } => write!(
                 f,
-                "contract {contract} has more than one provider{}{}",
+                "contract {contract} has more than one provider{}{}, select one with tenkaictl env bind",
                 named(candidates),
                 needed_by(dependent)
             ),
@@ -1179,6 +1179,20 @@ impl CompatibilityBlocked {
             report: report.into(),
         }
     }
+
+    /// Whether every failure is one of the release's own contracts having
+    /// several unbound providers.
+    pub(crate) fn only_ambiguous_contracts(&self) -> bool {
+        self.report.failures.iter().all(|failure| {
+            matches!(
+                failure,
+                CompatibilityFailure::AmbiguousContract {
+                    dependent: None,
+                    ..
+                }
+            )
+        })
+    }
 }
 
 /// Candidate-required contracts that are unmet and the only failures on `outcome`.
@@ -1769,12 +1783,23 @@ pub(crate) async fn require_release(
     release: &str,
     instance: &str,
 ) -> Result<()> {
-    if let Some(eval) = report_eval(ctx, environment, release, instance).await?
-        && !eval.outcome.failures.is_empty()
-    {
-        return Err(CompatibilityBlocked::new(release, eval).into());
+    match release_block(ctx, environment, release, instance).await? {
+        Some(blocked) => Err(blocked.into()),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// Why `release` may not run as `instance`, or `None` when it may.
+pub(crate) async fn release_block(
+    ctx: &mut crate::client::Ctx,
+    environment: &str,
+    release: &str,
+    instance: &str,
+) -> Result<Option<CompatibilityBlocked>> {
+    Ok(report_eval(ctx, environment, release, instance)
+        .await?
+        .filter(|eval| !eval.outcome.failures.is_empty())
+        .map(|eval| CompatibilityBlocked::new(release, eval)))
 }
 
 /// Why a release is about to be activated.

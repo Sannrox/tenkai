@@ -119,8 +119,11 @@ reconcile; once the contract is satisfied, the release continues through the
 normal plan, approval, and gate path. The hold grants no execution authority.
 An explicit `plan` still refuses an unmet required contract
 (`missing_contract`, `incompatible_contract`, or `ambiguous_contract` with
-named candidates). Optional requirements never hold. Stale or missing
-evidence and other compatibility failures still fail the tick. An unbound
+named candidates). A dependent that is already at its target and only gained a
+second provider does not block the plan for other products; the plan refuses
+once it has a step for that dependent. When such a plan takes away one of the
+two providers, it does not restart the dependent: the next plan does.
+Optional requirements never hold. Stale or missing evidence and other compatibility failures still fail the tick. An unbound
 required contract with several matching providers holds on reconcile the
 same way a missing required contract does.
 
@@ -248,7 +251,8 @@ endpoints or credentials.
 ```
 
 When a plan changes the providers of an already-installed dependent, the same
-plan re-renders that dependent after the provider step as `restart`. A
+plan re-renders that dependent after the provider step as `restart`; a
+dependent whose contract is ambiguous before the plan restarts in the next one. A
 same-version restart is not a mixed-direction version change. Host releases are
 never restarted (ADR 0041); they receive the file on install or upgrade. A
 release with no cross-release requirements receives no document. Executors
