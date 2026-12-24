@@ -17,6 +17,9 @@ struct Args {
     product: String,
     #[arg(long, default_value = "")]
     instance: String,
+    /// Passed in the environment, so hosts and guards of two versions mix.
+    #[arg(long, env = tenkai::fenced_mutation::VERSION_ENV, default_value = "")]
+    release_version: String,
     #[arg(long)]
     generation: u64,
     #[arg(long)]
@@ -33,6 +36,7 @@ async fn main() -> std::process::ExitCode {
             environment: &args.environment,
             product: &args.product,
             instance: &args.instance,
+            version: &args.release_version,
             command: &args.command,
         },
         args.generation,

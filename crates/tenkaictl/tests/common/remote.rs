@@ -4,6 +4,7 @@
 
 use std::ffi::OsStr;
 use std::fmt::Debug;
+use std::path::Path;
 use std::process::Command;
 
 use crate::common::{CliDrill, workspace_bin};
@@ -20,12 +21,18 @@ pub struct Remote<'a> {
 
 impl<'a> Remote<'a> {
     pub fn start(cli: &'a CliDrill, token: &'static str) -> Self {
+        Self::start_with(cli, token, &[])
+    }
+
+    /// [`Remote::start`] with extra server settings that name files.
+    pub fn start_with(cli: &'a CliDrill, token: &'static str, settings: &[(&str, &Path)]) -> Self {
         let server = support::Spawned::spawn(
             Command::new(workspace_bin("tenkai-server"))
                 .args(["--listen", "127.0.0.1:0", "--no-unix-socket"])
                 .arg("--database")
                 .arg(&cli.db)
                 .env("TENKAI_MANAGEMENT_TOKEN", token)
+                .envs(settings.iter().copied())
                 .env(
                     "TENKAI_EXECUTOR_GUARD",
                     workspace_bin("tenkai-executor-guard"),

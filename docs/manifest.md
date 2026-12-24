@@ -251,6 +251,11 @@ registry, or server.
 
 See the sample workflow in [examples/ci-publish](../examples/ci-publish/).
 
+To render, sign, publish and promote in one step, use
+[`tenkaictl ship`](deploy-from-github.md#ship-every-build-to-a-test-environment).
+Deploy commands read the rendered version from
+[`TENKAI_VERSION`](environment-variables.md#set-by-tenkai-for-deploy-commands).
+
 ## Signing
 
 Release publication fails closed unless `--signature` and `--trust-roots` are

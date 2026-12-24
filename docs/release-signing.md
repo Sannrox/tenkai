@@ -220,6 +220,7 @@ its verifiers trust only that key. Each setting takes one of two forms:
 
 | Artifact | Setting that names its key |
 | --- | --- |
+| Releases put on a channel in one step | `tenkaictl ship --signing-key` or `TENKAI_RELEASE_SIGNING_KEY` |
 | Backup manifests | `TENKAI_BACKUP_SIGNING_KEY` |
 | Scheduled audit exports | `TENKAI_AUDIT_SIGNING_KEY` |
 | Support bundles and audit exports over HTTP | `TENKAI_EXPORT_SIGNING_KEY` |

@@ -629,8 +629,19 @@ pub fn load(path: &Path) -> Result<LoadedManifest> {
         let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         (raw, base)
     };
-    let manifest: Manifest =
+    let manifest =
         toml::from_str(&raw).with_context(|| format!("parsing manifest {}", path.display()))?;
+    resolve(raw, manifest, &base)
+}
+
+/// [`load`] for manifest text that is not on disk, such as a rendered one. The
+/// workdir resolves against `base`, the directory of the source manifest.
+pub fn load_text(raw: String, base: &Path) -> Result<LoadedManifest> {
+    let manifest = toml::from_str(&raw).context("parsing manifest")?;
+    resolve(raw, manifest, base)
+}
+
+fn resolve(raw: String, manifest: Manifest, base: &Path) -> Result<LoadedManifest> {
     validate_software_compatibility(&manifest)?;
     validate_deploy_executor(&manifest)?;
     manifest.gate.validate_slo()?;

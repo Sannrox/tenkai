@@ -906,14 +906,20 @@ pub async fn publish(
     manifest_path: &Path,
     options: &PublishOptions,
 ) -> Result<String> {
-    Ok(publication::admit(
-        ctx,
-        manifest_path,
-        options,
-        publication::ResultContract::Message,
+    publish_loaded(ctx, manifest::load(manifest_path)?, options).await
+}
+
+/// [`publish`] for a manifest that is not on disk, such as a rendered one.
+pub async fn publish_loaded(
+    ctx: &mut Ctx,
+    loaded: manifest::LoadedManifest,
+    options: &PublishOptions,
+) -> Result<String> {
+    Ok(
+        publication::admit(ctx, loaded, options, publication::ResultContract::Message)
+            .await?
+            .message,
     )
-    .await?
-    .message)
 }
 
 pub async fn publish_with_result(
@@ -923,7 +929,7 @@ pub async fn publish_with_result(
 ) -> Result<PublishResult> {
     publication::admit(
         ctx,
-        manifest_path,
+        manifest::load(manifest_path)?,
         options,
         publication::ResultContract::Bounded,
     )

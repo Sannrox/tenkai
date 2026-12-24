@@ -36,7 +36,7 @@ pub(crate) fn run(command: ReleaseCommand) -> Result<()> {
     Ok(())
 }
 
-fn render_text(
+pub(crate) fn render_text(
     raw: &str,
     version: Option<&str>,
     artifacts: &BTreeMap<String, String>,
@@ -70,7 +70,7 @@ fn validate_manifest(raw: &str) -> Result<tenkai::manifest::Manifest> {
     Ok(manifest)
 }
 
-fn parse_assignments(flag: &str, values: &[String]) -> Result<BTreeMap<String, String>> {
+pub(crate) fn parse_assignments(flag: &str, values: &[String]) -> Result<BTreeMap<String, String>> {
     let mut assignments = BTreeMap::new();
     for value in values {
         let Some((repository, digest)) = value.split_once('=') else {

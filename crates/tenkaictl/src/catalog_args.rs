@@ -1,6 +1,37 @@
 use std::path::PathBuf;
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
+
+#[derive(Args)]
+pub(crate) struct ShipArgs {
+    /// Checked-in manifest; it is read, never rewritten.
+    pub(crate) manifest: PathBuf,
+    /// Channel that receives the release.
+    #[arg(long)]
+    pub(crate) channel: String,
+    /// Release version. By default a timestamped pre-release that sorts after
+    /// the manifest's version and after earlier default versions.
+    #[arg(long)]
+    pub(crate) version: Option<String>,
+    /// Pin `<repository>=<digest>` for a declared artifact; repeat for more.
+    #[arg(long = "artifact", value_name = "REPOSITORY=DIGEST")]
+    pub(crate) artifacts: Vec<String>,
+    /// Pin `<repository>=<digest>` for a declared SBOM; repeat for more.
+    #[arg(long = "sbom", value_name = "REPOSITORY=DIGEST")]
+    pub(crate) sboms: Vec<String>,
+    /// Release signing key: a seed file or a `pkcs11:` locator.
+    #[arg(long, env = "TENKAI_RELEASE_SIGNING_KEY")]
+    pub(crate) signing_key: PathBuf,
+    /// Trust roots that must accept the signing key.
+    #[arg(long, env = "TENKAI_RELEASE_TRUST_ROOTS")]
+    pub(crate) trust_roots: PathBuf,
+    /// Source URL for the signed provenance; defaults to the Git remote `origin`.
+    #[arg(long)]
+    pub(crate) source_uri: Option<String>,
+    /// Source revision for the signed provenance; defaults to the Git commit.
+    #[arg(long)]
+    pub(crate) revision: Option<String>,
+}
 
 #[derive(Subcommand)]
 pub(crate) enum CanaryCommand {

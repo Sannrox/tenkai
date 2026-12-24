@@ -379,6 +379,7 @@ impl Run<'_> {
                 environment: &release.request.environment,
                 product: &release.request.product,
                 instance: &release.request.instance,
+                version: &release.manifest.product.version,
                 command,
             },
         )
@@ -1528,7 +1529,7 @@ impl BuiltinConfig {
         product: &str,
         artifact_digest: &str,
         release_digest: &str,
-    ) -> Option<(String, PathBuf)> {
+    ) -> Option<(String, PathBuf, String)> {
         crate::ontology::validate_identifier("environment", environment).ok()?;
         crate::ontology::validate_identifier("product", product).ok()?;
         if !is_hex_digest(artifact_digest) || !is_hex_digest(release_digest) {
@@ -1568,7 +1569,7 @@ impl BuiltinConfig {
             .deploy
             .health
             .filter(|command| !command.is_empty())?;
-        Some((command, workdir))
+        Some((command, workdir, manifest.product.version))
     }
 
     /// The executor and request a debug session on `instance` reads
@@ -2583,7 +2584,7 @@ mod tests {
                 &Expected::target(&case.step),
             )
             .unwrap();
-        let (command, workdir) = case
+        let (command, workdir, _) = case
             .config
             .local_health_probe(
                 ENVIRONMENT,

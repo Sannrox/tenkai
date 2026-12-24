@@ -14,11 +14,10 @@ pub(super) enum ResultContract {
 
 pub(super) async fn admit(
     ctx: &mut Ctx,
-    manifest_path: &Path,
+    loaded: manifest::LoadedManifest,
     options: &PublishOptions,
     result_contract: ResultContract,
 ) -> Result<PublishResult> {
-    let loaded = manifest::load(manifest_path)?;
     let name = loaded.manifest.product.name.clone();
     let version = loaded.manifest.product.version.clone();
     let published_spec = format!("{name}@{version}");

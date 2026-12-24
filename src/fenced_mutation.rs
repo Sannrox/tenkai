@@ -29,8 +29,14 @@ pub struct MutationCommand<'a> {
     pub product: &'a str,
     /// Instance this command applies to. Empty means the product.
     pub instance: &'a str,
+    /// Release version this command belongs to. Empty means unknown: a guard
+    /// started by an older host does not receive it.
+    pub version: &'a str,
     pub command: &'a str,
 }
+
+/// The version of the release a deploy command belongs to.
+pub const VERSION_ENV: &str = "TENKAI_VERSION";
 
 /// POSIX shell that runs `deploy.install`, health, and uninstall.
 ///
@@ -113,11 +119,17 @@ pub fn deploy_child_environment(
     environment: &str,
     product: &str,
     instance: &str,
+    version: &str,
     fencing_generation: Option<u64>,
 ) -> BTreeMap<OsString, OsString> {
-    deploy_child_environment_from(environment, product, instance, fencing_generation, |key| {
-        std::env::var_os(key)
-    })
+    deploy_child_environment_from(
+        environment,
+        product,
+        instance,
+        version,
+        fencing_generation,
+        |key| std::env::var_os(key),
+    )
 }
 
 /// [`deploy_child_environment`] with an explicit parent-environment lookup.
@@ -125,6 +137,7 @@ fn deploy_child_environment_from(
     environment: &str,
     product: &str,
     instance: &str,
+    version: &str,
     fencing_generation: Option<u64>,
     parent: impl Fn(&str) -> Option<OsString>,
 ) -> BTreeMap<OsString, OsString> {
@@ -151,6 +164,9 @@ fn deploy_child_environment_from(
         OsString::from("TENKAI_INSTANCE"),
         OsString::from(instance_name),
     );
+    if !version.is_empty() {
+        env.insert(OsString::from(VERSION_ENV), OsString::from(version));
+    }
     env.insert(
         OsString::from("COMPOSE_PROJECT_NAME"),
         OsString::from(format!("tenkai-{}", &identity_digest[..16])),
@@ -169,10 +185,12 @@ fn configure_deploy_child_env(
     environment: &str,
     product: &str,
     instance: &str,
+    version: &str,
     fencing_generation: Option<u64>,
 ) {
     command.env_clear();
-    for (key, value) in deploy_child_environment(environment, product, instance, fencing_generation)
+    for (key, value) in
+        deploy_child_environment(environment, product, instance, version, fencing_generation)
     {
         command.env(key, value);
     }
@@ -196,12 +214,15 @@ pub async fn run(
         guard_command.arg("__executor-guard");
     }
     // Scrub credentials before the trusted guard as defense in depth; the
-    // untrusted install shell is scrubbed again in [`supervise`].
+    // untrusted install shell is scrubbed again in [`supervise`]. The guard
+    // reads the release version from this environment, not a flag, so an older
+    // guard binary still starts during a rolling upgrade.
     configure_deploy_child_env(
         &mut guard_command,
         mutation.environment,
         mutation.product,
         mutation.instance,
+        mutation.version,
         Some(fence.generation()),
     );
     guard_command
@@ -438,6 +459,7 @@ pub async fn supervise(
         mutation.environment,
         mutation.product,
         mutation.instance,
+        mutation.version,
         Some(generation),
     );
     child.as_std_mut().process_group(0);
@@ -560,7 +582,7 @@ mod tests {
             ("PATH", "/usr/bin:/bin"),
         ];
         let parent: BTreeMap<&str, &str> = keys.into_iter().collect();
-        let env = deploy_child_environment_from("lab", "app", "", Some(7), |key| {
+        let env = deploy_child_environment_from("lab", "app", "", "1.2.3", Some(7), |key| {
             parent.get(key).map(OsString::from)
         });
         let env_keys: Vec<String> = env
@@ -604,6 +626,7 @@ mod tests {
                     || key == "TENKAI_ENVIRONMENT"
                     || key == "TENKAI_PRODUCT"
                     || key == "TENKAI_INSTANCE"
+                    || key == VERSION_ENV
                     || key == "TENKAI_FENCING_GENERATION"
                     || key == "COMPOSE_PROJECT_NAME"
             }),
@@ -637,7 +660,7 @@ mod tests {
             .env("SEKAI_AUTH_TOKEN", "sekai-should-not-leak")
             .env("TENKAI_OUTCOME_PROVIDER_TOKEN", "outcome-should-not-leak")
             .env("TENKAI_FEEDBACK_PROVIDER_TOKEN", "feedback-should-not-leak");
-        configure_deploy_child_env(&mut child, "lab", "app", "", Some(3));
+        configure_deploy_child_env(&mut child, "lab", "app", "", "1.2.3", Some(3));
         let status = child.status().await.unwrap();
         assert!(status.success());
 
@@ -668,9 +691,9 @@ mod tests {
 
     #[test]
     fn named_instance_changes_compose_project_and_keeps_default_digest() {
-        let default = deploy_child_environment("lab", "database", "", None);
-        let same = deploy_child_environment("lab", "database", "database", None);
-        let named = deploy_child_environment("lab", "database", "db-a", None);
+        let default = deploy_child_environment("lab", "database", "", "", None);
+        let same = deploy_child_environment("lab", "database", "database", "", None);
+        let named = deploy_child_environment("lab", "database", "db-a", "", None);
         let compose = |env: &BTreeMap<OsString, OsString>| {
             env.get(OsStr::new("COMPOSE_PROJECT_NAME")).unwrap().clone()
         };
@@ -726,6 +749,7 @@ mod tests {
                         environment: "lab",
                         product: "app",
                         instance: "",
+                        version: "",
                         command: &command,
                     },
                 )
@@ -824,6 +848,7 @@ mod tests {
                 environment: "lab",
                 product: "app",
                 instance: "",
+                version: "",
                 command: &command,
             },
         )

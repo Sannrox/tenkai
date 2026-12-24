@@ -1020,6 +1020,7 @@ pub(crate) async fn run(
                 "remediate propose and notice import run against the embedded store; use --target embedded"
             )
         }
+        Command::Ship(args) => crate::ship::remote(&client, args).await,
         other => crate::remote_catalog::run(&client, other, output).await,
     }
 }

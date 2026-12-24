@@ -10,6 +10,7 @@ the [1.0 listed surface](plans/1.0-surface.md).
 | --- | --- | --- |
 | `publish` | yes | yes |
 | `promote` | yes | yes |
+| `ship` | no | no |
 | `release recall` (`recall`) | yes | yes |
 | `env subscribe` (`subscribe`) | yes | yes |
 | `plan` | yes | yes |

@@ -75,6 +75,7 @@ pub(crate) async fn run(mut cli: Cli, config: &ClientConfig) -> Result<()> {
         | Command::Promote { .. }
         | Command::EvalEvidence { .. }
         | Command::Canary { .. }) => crate::embedded_catalog::run(&mut ctx, command, output).await,
+        Command::Ship(args) => crate::ship::embedded(&mut ctx, args).await,
         Command::Channel {
             command:
                 crate::catalog_args::ChannelCommand::Hold {

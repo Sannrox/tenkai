@@ -82,6 +82,8 @@ Read by `tenkaictl`, `tenkai-server`, or both.
 | `TENKAI_KEY_REVOCATIONS` | unset | Installed signed key revocation list, applied at startup; set with `TENKAI_KEY_REVOCATION_TRUST_ROOTS` ([key rollover](key-rollover.md)) |
 | `TENKAI_KEY_REVOCATION_TRUST_ROOTS` | unset | Release-format trust roots naming the revocation authorities |
 | `TENKAI_CRITICALITY_TRUST_ROOTS` | unset | Trust roots that may sign `tenkai.derived-criticality.v2` (and deprecated v1) envelopes ([criticality](manage-environments.md#derived-criticality-wire-format)) |
+| `TENKAI_RELEASE_SIGNING_KEY` | unset | Release key for `tenkaictl ship`: an Ed25519 seed file, or a `pkcs11:` token locator ([keys of signed artifacts](release-signing.md#keys-of-the-other-signed-artifacts)) |
+| `TENKAI_RELEASE_TRUST_ROOTS` | unset | Release trust-root file. `tenkai-server` verifies remote publications against it; `tenkaictl ship` checks its own signature against it before publishing |
 | `TENKAI_SIGNER_MODULE` | unset | PKCS#11 module path for the production content signer ([release signing](release-signing.md#production-signer)) |
 | `TENKAI_SIGNER_TOKEN` | unset | PKCS#11 token label for the production content signer |
 | `TENKAI_SIGNER_PIN` | unset | PKCS#11 user PIN for the production content signer (secret setting) |
@@ -198,6 +200,7 @@ environment. They inherit only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`,
 | `TENKAI_ENVIRONMENT` | The environment being deployed |
 | `TENKAI_PRODUCT` | The product being deployed |
 | `TENKAI_INSTANCE` | The instance being deployed (the product when the instance is not named) |
+| `TENKAI_VERSION` | The version of the release this command belongs to. After a failed health probe, the restored release sees its own version |
 | `COMPOSE_PROJECT_NAME` | `tenkai-<digest>`, stable per environment and instance. When the instance is the product, the digest matches today |
 | `TENKAI_FENCING_GENERATION` | The current lease generation, for mutation commands |
 
