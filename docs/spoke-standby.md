@@ -10,6 +10,11 @@ operational store, and the writer role is the same one the hub uses. Each
 applied step is a receipt stamped with the lease generation. The two-node
 promotion rule comes from the shared `fencing-lease` crate.
 
+> **Known gap ([#1693](https://github.com/Sannrox/tenkai/issues/1693)):**
+> applies do not use the promoted generation yet, so a promotion does not stop
+> the old spoke. Keep the old spoke stopped, and do not run a restored copy
+> before promoting it.
+
 ## Static stability
 
 Deployed workloads keep running on their last good release while the spoke
