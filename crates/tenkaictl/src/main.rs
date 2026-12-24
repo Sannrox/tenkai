@@ -8,6 +8,8 @@ mod catalog_args;
 mod client_config;
 mod dark_site;
 mod dev_args;
+#[cfg(test)]
+mod development_bypass;
 mod embedded;
 mod embedded_apply;
 mod embedded_bundle;
