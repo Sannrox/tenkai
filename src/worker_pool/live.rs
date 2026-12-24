@@ -719,8 +719,14 @@ impl WorkerLifecyclePort for LocalProcessWorkerLifecycle {
         let dir = self.worker_dir(&request.scope);
         std::fs::create_dir_all(&dir)?;
         let files = Self::paths(&dir, &request.worker_id);
-        if files.generation.exists() {
-            require_reclaimable(&files, request.scope.expected_generation)?;
+        {
+            let _lock = lock_generations(&dir)?;
+            if files.generation.exists() {
+                require_reclaimable(&files, request.scope.expected_generation)?;
+            }
+            // Recorded before the process starts, so a crash never leaves a
+            // live worker without a generation, which no rebind accepts.
+            write_generation(&files, request.scope.expected_generation)?;
         }
         let _ = std::fs::remove_file(&files.live);
         let _ = std::fs::remove_file(&files.control);
@@ -747,10 +753,6 @@ impl WorkerLifecyclePort for LocalProcessWorkerLifecycle {
         })?;
         std::fs::write(&files.cookie, &cookie)?;
         std::fs::write(files.pid, child.id().to_string())?;
-        std::fs::write(
-            files.generation,
-            request.scope.expected_generation.to_string(),
-        )?;
         std::mem::forget(child);
         wait_for_path(&files.live, Duration::from_secs(2))?;
         wait_for_path(&files.cookie_live, Duration::from_secs(2))?;
@@ -781,6 +783,7 @@ impl WorkerLifecyclePort for LocalProcessWorkerLifecycle {
         if !dir.exists() {
             return Ok(());
         }
+        let _lock = lock_generations(&dir)?;
         for path in std::fs::read_dir(&dir)?.filter_map(|entry| entry.ok()) {
             let name = path.file_name();
             let Some(worker_id) = name.to_str().and_then(|name| name.strip_suffix(".pid")) else {
@@ -790,18 +793,16 @@ impl WorkerLifecyclePort for LocalProcessWorkerLifecycle {
             if !process_identity_matches(&files) {
                 continue;
             }
-            let recorded = std::fs::read_to_string(&files.generation)
-                .ok()
-                .and_then(|raw| raw.trim().parse::<u64>().ok());
-            if let Some(current) = recorded
-                && request.expected_generation < current
-            {
+            let current = recorded_generation(&files)?;
+            if request.expected_generation < current {
                 bail!(
                     "stale fencing generation {} cannot rebind live workers; current is {current}",
                     request.expected_generation
                 );
             }
-            std::fs::write(files.generation, request.expected_generation.to_string())?;
+            if request.expected_generation > current {
+                write_generation(&files, request.expected_generation)?;
+            }
         }
         Ok(())
     }
@@ -868,6 +869,35 @@ fn process_identity_matches(files: &WorkerFiles) -> bool {
         && cookie_lock_is_held(&files.cookie_live)
 }
 
+/// Exclusive lock on the worker directory `dir`, held while a generation is
+/// checked and replaced so a concurrent older request cannot overwrite a
+/// newer one. The kernel releases it when the holder closes it or dies.
+fn lock_generations(dir: &Path) -> Result<std::fs::File> {
+    let lock = std::fs::File::open(dir)
+        .with_context(|| format!("opening worker directory {}", dir.display()))?;
+    lock.lock()
+        .with_context(|| format!("locking worker directory {}", dir.display()))?;
+    Ok(lock)
+}
+
+/// The generation the worker slot is recorded under. A missing, empty or
+/// unparsable file is an error, never "no fence".
+fn recorded_generation(files: &WorkerFiles) -> Result<u64> {
+    std::fs::read_to_string(&files.generation)
+        .ok()
+        .and_then(|raw| raw.trim().parse().ok())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "worker has no recorded fencing generation: {} is missing or unreadable; stop the worker, remove its files, then record the deployed version with `env reconcile` and run `restart`",
+                files.generation.display()
+            )
+        })
+}
+
+fn write_generation(files: &WorkerFiles, generation: u64) -> Result<()> {
+    crate::atomic_state::write_file(&files.generation, generation.to_string().as_bytes(), None)
+}
+
 /// Whether `start_replica` may (re)start the slot under `expected` (#1293).
 /// A slot recorded under a newer generation belongs to a newer controller.
 /// A live worker under another generation is rebound by `bind_fence`, not
@@ -875,10 +905,7 @@ fn process_identity_matches(files: &WorkerFiles) -> bool {
 /// overwritten under `expected`, so recovery after a takeover needs no
 /// manual cleanup.
 fn require_reclaimable(files: &WorkerFiles, expected: u64) -> Result<()> {
-    let recorded = std::fs::read_to_string(&files.generation)
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .ok_or_else(|| anyhow::anyhow!("worker has no recorded fencing generation"))?;
+    let recorded = recorded_generation(files)?;
     if recorded > expected {
         bail!(
             "stale fencing generation {expected} cannot start worker; it is recorded under newer generation {recorded}"
@@ -893,10 +920,7 @@ fn require_reclaimable(files: &WorkerFiles, expected: u64) -> Result<()> {
 }
 
 fn require_generation(files: &WorkerFiles, expected: u64) -> Result<()> {
-    let recorded = std::fs::read_to_string(&files.generation)
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .ok_or_else(|| anyhow::anyhow!("worker has no recorded fencing generation"))?;
+    let recorded = recorded_generation(files)?;
     if recorded != expected {
         bail!("stale fencing generation {expected} cannot mutate worker; current is {recorded}");
     }

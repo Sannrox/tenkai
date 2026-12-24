@@ -59,6 +59,19 @@ A worker that died is restarted under the controller's current fencing
 generation, even when it was started under an older one: after a takeover the
 next reconcile reclaims the slot without manual cleanup. A slot recorded under
 a newer generation still refuses an older controller.
+A live worker whose `<worker>.generation` file is missing or unreadable is
+never rebound: the apply step fails, names the file, and leaves the deployment
+state unknown. Stop that worker process, remove its `<worker>.*` files, then
+[record the deployed version](upgrade-and-rollback.md#recover-unknown-deployment-state)
+and start the pool again:
+
+```bash
+tenkaictl env reconcile <env> <product> --deployed <version>
+tenkaictl restart <product> --env <env>
+```
+
+Without the `restart`, `reconcile` reports the environment as current and starts
+no worker.
 
 Environment inspect shows
 `worker_pool.<product>.{state,replicas,intake,detail,observation_source}`.
