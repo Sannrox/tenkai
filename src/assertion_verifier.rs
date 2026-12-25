@@ -339,29 +339,22 @@ fn validate_claims(
 pub(crate) fn parse_delivery_capabilities(
     values: &[String],
 ) -> Result<std::collections::BTreeSet<DeliveryCapability>, AuthError> {
-    let mut capabilities = std::collections::BTreeSet::new();
-    for value in values {
-        match value.as_str() {
-            "read" => {
-                capabilities.insert(DeliveryCapability::Read);
-            }
-            "publish" => {
-                capabilities.insert(DeliveryCapability::Publish);
-            }
-            "management" => {
-                capabilities.insert(DeliveryCapability::Management);
-            }
-            "debug" => {
-                capabilities.insert(DeliveryCapability::Debug);
-            }
-            other => {
-                return Err(AuthError::Unauthorized(format!(
-                    "unsupported tenkai_capabilities value {other:?}"
-                )));
-            }
-        }
+    values
+        .iter()
+        .map(|value| parse_delivery_capability(value))
+        .collect()
+}
+
+pub(crate) fn parse_delivery_capability(value: &str) -> Result<DeliveryCapability, AuthError> {
+    match value {
+        "read" => Ok(DeliveryCapability::Read),
+        "publish" => Ok(DeliveryCapability::Publish),
+        "management" => Ok(DeliveryCapability::Management),
+        "debug" => Ok(DeliveryCapability::Debug),
+        other => Err(AuthError::Unauthorized(format!(
+            "unsupported tenkai_capabilities value {other:?}"
+        ))),
     }
-    Ok(capabilities)
 }
 
 fn select_key<'a>(

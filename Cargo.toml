@@ -3,6 +3,10 @@ members = [".", "crates/*"]
 default-members = [".", "crates/*"]
 resolver = "2"
 
+[workspace.lints.rust]
+# Set by the prover; see scripts/ci/prove.py.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 # Modules that read the injected clock deny this lint; see clippy.toml.
 [workspace.lints.clippy]
 disallowed_methods = "allow"

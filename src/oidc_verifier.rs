@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+mod grant_merge;
+use grant_merge::merge;
+
 use crate::actor_chain::{Actor, parse_actor_chain};
 use crate::assertion_verifier::{
     DEFAULT_CLOCK_SKEW_SECS, b64url_decode, now_unix_secs, parse_delivery_capabilities,
@@ -873,44 +876,17 @@ impl OidcAuthExtension {
 
         let values = claim_values(claims.rest.get(&self.config.grants.claim));
         let matches = |rule: &&OidcGrantRule| values.contains(rule.value.as_str());
-        let mut matched = RuleGrants::default();
-        for rule in self.config.grants.rules.iter().filter(matches) {
-            matched.add(rule)?;
-        }
         let stored = self
             .stored
             .as_ref()
             .map(|stored| stored.rules())
             .unwrap_or_default();
-        let effective = if matched.is_empty() {
-            // A withheld stored rule (#850) might have confined what the
-            // others give this token, so it gets none of them.
-            if values.iter().any(|value| stored.withheld.contains(*value)) {
-                return Err(AuthError::Forbidden(
-                    "a stored grant rule for this token is not applied on this replica; retry once every replica runs a release that reads it".into(),
-                ));
-            }
-            for rule in stored.rules.iter().filter(matches) {
-                matched.add(rule)?;
-            }
-            matched.resolve()?
-        } else {
-            // The file stays authoritative for a principal it grants (#847):
-            // a stored rule applies only if it confines nothing the file's
-            // grant leaves open; otherwise it is skipped, never refused.
-            let mut effective = matched.resolve()?;
-            for rule in stored.rules.iter().filter(matches) {
-                let mut widened = matched.clone();
-                match widened.add(rule).and_then(|()| widened.resolve()) {
-                    Ok(next) if next.covers(&effective) => {
-                        matched = widened;
-                        effective = next;
-                    }
-                    _ => self.log_skipped(&rule.value),
-                }
-            }
-            effective
-        };
+        let effective = merge(
+            self.config.grants.rules.iter().filter(matches),
+            stored.rules.iter().filter(matches),
+            values.iter().any(|value| stored.withheld.contains(*value)),
+            |rule| self.log_skipped(&rule.value),
+        )?;
 
         let tenant = match &self.config.grants.tenant_claim {
             Some(claim) => match claims.rest.get(claim) {
@@ -929,10 +905,18 @@ impl OidcAuthExtension {
         Ok(Grants {
             subject: format!("{}@{}", claims.sub, claims.iss),
             tenant,
-            capabilities: effective.capabilities,
-            environment: effective.environment,
-            channel_bindings: effective.channel_bindings,
-            product_bindings: effective.product_bindings,
+            capabilities: effective.capabilities.into_iter().collect(),
+            environment: effective.environment.map(str::to_string),
+            channel_bindings: effective
+                .channel_bindings
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            product_bindings: effective
+                .product_bindings
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
             principal_kind: effective.principal_kind,
             actor_chain,
         })
@@ -952,128 +936,6 @@ impl OidcAuthExtension {
                 "OIDC stored grant rule {value:?} ignored for a principal the grant file grants: it would narrow that grant"
             );
         }
-    }
-}
-
-/// The grants of the rules a token matched, before its environment binding
-/// is resolved.
-#[derive(Clone)]
-struct RuleGrants<'a> {
-    fleet: BTreeSet<DeliveryCapability>,
-    scoped: BTreeMap<&'a str, BTreeSet<DeliveryCapability>>,
-    channel_bindings: BTreeSet<String>,
-    product_bindings: BTreeSet<String>,
-    unrestricted_publication: bool,
-    principal_kind: PrincipalKind,
-}
-
-impl Default for RuleGrants<'_> {
-    fn default() -> Self {
-        Self {
-            fleet: BTreeSet::new(),
-            scoped: BTreeMap::new(),
-            channel_bindings: BTreeSet::new(),
-            product_bindings: BTreeSet::new(),
-            unrestricted_publication: false,
-            principal_kind: PrincipalKind::Human,
-        }
-    }
-}
-
-impl<'a> RuleGrants<'a> {
-    /// Whether no rule matched (every valid rule grants a capability).
-    fn is_empty(&self) -> bool {
-        self.fleet.is_empty() && self.scoped.is_empty()
-    }
-
-    /// Add one matched rule.
-    fn add(&mut self, rule: &'a OidcGrantRule) -> Result<(), AuthError> {
-        let capabilities = parse_delivery_capabilities(&rule.capabilities)?;
-        if capabilities.contains(&DeliveryCapability::Publish)
-            || capabilities.contains(&DeliveryCapability::Management)
-        {
-            self.unrestricted_publication |= rule.products.is_empty();
-            self.product_bindings.extend(rule.products.iter().cloned());
-        }
-        match &rule.environment {
-            None => self.fleet.extend(capabilities),
-            Some(environment) => self
-                .scoped
-                .entry(environment)
-                .or_default()
-                .extend(capabilities),
-        }
-        if rule.kind.as_deref() == Some("service") {
-            self.principal_kind = PrincipalKind::Service;
-        }
-        for channel in &rule.channels {
-            let channel = channel.trim();
-            if !channel.is_empty() {
-                self.channel_bindings.insert(channel.to_string());
-            }
-        }
-        Ok(())
-    }
-
-    /// The effective grants; refused when management is confined to more
-    /// than one environment.
-    fn resolve(&self) -> Result<EffectiveGrants, AuthError> {
-        let mut capabilities = self.fleet.clone();
-        let mut channel_bindings = self.channel_bindings.clone();
-        let mut product_bindings = self.product_bindings.clone();
-        // Fleet management already covers every environment.
-        let fleet_management = capabilities.contains(&DeliveryCapability::Management);
-        let environment = match self.scoped.len() {
-            0 => None,
-            _ if fleet_management => None,
-            1 => self.scoped.first_key_value().map(|(environment, scoped)| {
-                capabilities.extend(scoped.iter().copied());
-                environment.to_string()
-            }),
-            _ => {
-                return Err(AuthError::Forbidden(
-                    "OIDC grants confine management to more than one environment; grant fleet management or one environment".into(),
-                ));
-            }
-        };
-        if fleet_management {
-            channel_bindings.clear();
-        }
-        if fleet_management || self.unrestricted_publication {
-            product_bindings.clear();
-        }
-        Ok(EffectiveGrants {
-            capabilities,
-            environment,
-            channel_bindings,
-            product_bindings,
-            principal_kind: self.principal_kind,
-        })
-    }
-}
-
-/// What a token is granted. Empty binding sets confine nothing.
-struct EffectiveGrants {
-    capabilities: BTreeSet<DeliveryCapability>,
-    environment: Option<String>,
-    channel_bindings: BTreeSet<String>,
-    product_bindings: BTreeSet<String>,
-    principal_kind: PrincipalKind,
-}
-
-impl EffectiveGrants {
-    /// Whether this grants at least what `base` does: every capability, the
-    /// same principal kind, and no environment, channel or product binding
-    /// that confines what `base` leaves open.
-    fn covers(&self, base: &Self) -> bool {
-        let open = |after: &BTreeSet<String>, before: &BTreeSet<String>| {
-            after.is_empty() || (!before.is_empty() && after.is_superset(before))
-        };
-        self.capabilities.is_superset(&base.capabilities)
-            && self.principal_kind == base.principal_kind
-            && (self.environment.is_none() || self.environment == base.environment)
-            && open(&self.channel_bindings, &base.channel_bindings)
-            && open(&self.product_bindings, &base.product_bindings)
     }
 }
 
