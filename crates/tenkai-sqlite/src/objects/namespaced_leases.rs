@@ -12,7 +12,7 @@ impl SqliteStore {
         ttl_ms: i64,
     ) -> AnyResult<Lease> {
         anyhow::ensure!(ttl_ms > 0, "embedded lease TTL must be positive");
-        let now = tenkai::now_millis();
+        let now = self.now_millis();
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if namespace == ENVIRONMENT_LEASE_NAMESPACE {
@@ -77,7 +77,14 @@ impl SqliteStore {
         anyhow::ensure!(ttl_ms > 0, "embedded lease TTL must be positive");
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let lease = refresh_lease_in(&tx, namespace, key, fencing_token, ttl_ms)?;
+        let lease = refresh_lease_in(
+            &tx,
+            namespace,
+            key,
+            fencing_token,
+            ttl_ms,
+            self.now_millis(),
+        )?;
         tx.commit()?;
         Ok(lease)
     }
@@ -89,7 +96,7 @@ impl SqliteStore {
     ) -> AnyResult<Vec<Lease>> {
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let leases = refresh_leases_in(&tx, refreshes)?;
+        let leases = refresh_leases_in(&tx, refreshes, self.now_millis())?;
         tx.commit()?;
         Ok(leases)
     }
@@ -104,9 +111,15 @@ impl SqliteStore {
     ) -> AnyResult<(Vec<Lease>, Object)> {
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let leases = refresh_leases_in(&tx, refreshes)?;
+        let leases = refresh_leases_in(&tx, refreshes, self.now_millis())?;
         tenkai::storage::stamp_claim_expiry(&mut object, &leases, object_namespace, object_key);
-        require_active_lease_in(&tx, object_namespace, object_key, object_fencing_token)?;
+        require_active_lease_in(
+            &tx,
+            object_namespace,
+            object_key,
+            object_fencing_token,
+            self.now_millis(),
+        )?;
         let previous = decode_optional(
             tx.query_row(
                 "SELECT payload FROM catalog_objects WHERE id=?1",
@@ -121,7 +134,7 @@ impl SqliteStore {
             "embedded object {} does not exist",
             object.id
         );
-        upsert_object_in(&tx, &object, &self.principal).map_err(anyhow::Error::from)?;
+        upsert_object_in(&tx, &object, self.now_millis()).map_err(anyhow::Error::from)?;
         if let Some(previous) = previous {
             record_changes(&tx, &previous, &object, &self.principal)?;
         }
@@ -137,9 +150,10 @@ impl SqliteStore {
     ) -> AnyResult<Lease> {
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let mut lease = require_active_lease_in(&tx, namespace, key, fencing_token)?;
+        let mut lease =
+            require_active_lease_in(&tx, namespace, key, fencing_token, self.now_millis())?;
         lease.status = "released".into();
-        lease.released_at_ms = tenkai::now_millis();
+        lease.released_at_ms = self.now_millis();
         save_lease_in(&tx, &lease)?;
         tx.commit()?;
         Ok(lease)
@@ -169,10 +183,10 @@ impl SqliteStore {
         anyhow::ensure!(
             current.fencing_token == expected_token
                 && current.expires_at_ms == expected_expires_at
-                && current.expires_at_ms <= tenkai::now_millis(),
+                && current.expires_at_ms <= self.now_millis(),
             "embedded lease takeover precondition failed"
         );
-        let now = tenkai::now_millis();
+        let now = self.now_millis();
         let lease = Lease {
             namespace: namespace.into(),
             key: key.into(),
@@ -198,9 +212,9 @@ fn refresh_lease_in(
     key: &str,
     fencing_token: &str,
     ttl_ms: i64,
+    now: i64,
 ) -> AnyResult<Lease> {
-    let mut lease = require_active_lease_in(tx, namespace, key, fencing_token)?;
-    let now = tenkai::now_millis();
+    let mut lease = require_active_lease_in(tx, namespace, key, fencing_token, now)?;
     lease.refreshed_at_ms = now;
     lease.expires_at_ms = now.saturating_add(ttl_ms);
     save_lease_in(tx, &lease)?;
@@ -212,6 +226,7 @@ pub(super) fn require_active_lease_in(
     namespace: &str,
     key: &str,
     fencing_token: &str,
+    now: i64,
 ) -> AnyResult<Lease> {
     let lease = decode_lease(
         tx.query_row(
@@ -225,7 +240,7 @@ pub(super) fn require_active_lease_in(
     anyhow::ensure!(
         lease.status == "active"
             && lease.fencing_token == fencing_token
-            && lease.expires_at_ms > tenkai::now_millis(),
+            && lease.expires_at_ms > now,
         "embedded lease {namespace}/{key} is not the active fenced holder"
     );
     Ok(lease)
@@ -249,6 +264,7 @@ pub(super) fn decode_lease(payload: Option<Vec<u8>>) -> AnyResult<Option<Lease>>
 fn refresh_leases_in(
     tx: &rusqlite::Transaction<'_>,
     refreshes: &[tenkai::storage::LeaseRefresh],
+    now: i64,
 ) -> AnyResult<Vec<Lease>> {
     let mut leases = Vec::with_capacity(refreshes.len());
     for refresh in refreshes {
@@ -260,6 +276,7 @@ fn refresh_leases_in(
                 &refresh.key,
                 &refresh.fencing_token,
                 refresh.ttl_ms,
+                now,
             )?);
         } else {
             leases.push(require_active_lease_in(
@@ -267,6 +284,7 @@ fn refresh_leases_in(
                 &refresh.namespace,
                 &refresh.key,
                 &refresh.fencing_token,
+                now,
             )?);
         }
     }

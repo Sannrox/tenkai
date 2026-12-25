@@ -92,7 +92,7 @@ impl SqliteStore {
             })?;
         let current = PlanStatus::parse(&current)?;
         let environment = plan_environment(&tx, id)?;
-        require_lease(&tx, &environment, owner, generation, tenkai::now_millis())?;
+        require_lease(&tx, &environment, owner, generation, self.now_millis())?;
         if !current.allows(status) {
             return Err((StoreError::InvalidPlanTransition {
                 id: id.into(),
@@ -176,7 +176,7 @@ impl SqliteStore {
         takeover: Option<Takeover<'_>>,
     ) -> Result<LeaseRecord> {
         let wanted = takeover.as_ref().map(|takeover| takeover.generation);
-        let now = tenkai::now_millis();
+        let now = self.now_millis();
         if expires_at <= now {
             return Err((StoreError::LeaseExpired {
                 environment: environment.into(),

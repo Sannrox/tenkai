@@ -1,12 +1,8 @@
 use super::*;
 
-pub(super) fn upsert_object_in(
-    tx: &Transaction<'_>,
-    object: &Object,
-    _principal: &str,
-) -> Result<()> {
+pub(super) fn upsert_object_in(tx: &Transaction<'_>, object: &Object, now: i64) -> Result<()> {
     match object.kind.as_str() {
-        KIND_ENVIRONMENT => upsert_environment_in(tx, object)?,
+        KIND_ENVIRONMENT => upsert_environment_in(tx, object, now)?,
         KIND_RELEASE => upsert_release_in(tx, object)?,
         KIND_CHANNEL => upsert_channel_in(tx, object)?,
         KIND_PLAN => upsert_plan_in(tx, object)?,
@@ -16,7 +12,7 @@ pub(super) fn upsert_object_in(
     Ok(())
 }
 
-pub(super) fn upsert_environment_in(tx: &Transaction<'_>, object: &Object) -> Result<()> {
+pub(super) fn upsert_environment_in(tx: &Transaction<'_>, object: &Object, now: i64) -> Result<()> {
     let existing: Option<(u64, String)> = tx
         .query_row(
             "SELECT revision,configuration_json FROM environments WHERE id=?1",
@@ -45,7 +41,7 @@ pub(super) fn upsert_environment_in(tx: &Transaction<'_>, object: &Object) -> Re
         let active_runtime_claim: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM runtime_claims
              WHERE environment_id=?1 AND expires_at>?2 AND completion_json IS NULL)",
-            params![object.name, tenkai::now_millis()],
+            params![object.name, now],
             |row| row.get(0),
         )?;
         let apply_lease = tx
@@ -60,9 +56,8 @@ pub(super) fn upsert_environment_in(tx: &Transaction<'_>, object: &Object) -> Re
             detail: format!("cannot inspect apply lease while retiring: {error}"),
         })?;
         if active_runtime_claim
-            || apply_lease.is_some_and(|lease| {
-                lease.status == "active" && lease.expires_at_ms > tenkai::now_millis()
-            })
+            || apply_lease
+                .is_some_and(|lease| lease.status == "active" && lease.expires_at_ms > now)
         {
             return Err((StoreError::InvalidData {
                 kind: "environment",

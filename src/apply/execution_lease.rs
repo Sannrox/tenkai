@@ -81,7 +81,7 @@ pub(crate) async fn claim_environment_for_drill(
     environment: &str,
     owner: &str,
 ) -> Result<EnvironmentLease> {
-    let now = crate::now_millis();
+    let now = ctx.clock().now_millis();
     let expired_drill = get_environment_lease(ctx, environment)
         .await?
         .is_some_and(|existing| {
@@ -109,7 +109,7 @@ pub(crate) async fn claim_environment_for_completion(
     environment: &str,
     purpose: &str,
 ) -> Result<EnvironmentLease> {
-    let now = crate::now_millis();
+    let now = ctx.clock().now_millis();
     let expired_completion =
         get_environment_lease(ctx, environment)
             .await?
@@ -185,7 +185,7 @@ async fn claim_environment_with_options(
     // a configuration change, needs a trusted clock.
     crate::clock_guard::require_trusted_time("environment lease grant")?;
     ctx.require_spoke_writer().await?;
-    let now = crate::now_millis();
+    let now = ctx.clock().now_millis();
     if crate::environment::environment_retirement(ctx, environment)
         .await?
         .is_some()
@@ -334,7 +334,7 @@ async fn refresh_environment_lease_inner(ctx: &mut Ctx, lease: &EnvironmentLease
         }
         .into());
     }
-    let now = crate::now_millis();
+    let now = ctx.clock().now_millis();
     let mut refreshes = Vec::new();
     let mut held_slots = Vec::new();
     for (idx, held) in ctx.held_execution_leases.iter().enumerate() {
@@ -719,7 +719,7 @@ pub(crate) async fn environment_lease_status(
 pub(crate) async fn runtime_may_take_over(ctx: &mut Ctx, environment: &str) -> Result<bool> {
     match get_environment_lease(ctx, environment).await? {
         Some(lease) if lease.status == "active" => {
-            if lease.expires_at_ms > crate::now_millis() {
+            if lease.expires_at_ms > ctx.clock().now_millis() {
                 return Ok(false);
             }
         }
@@ -746,7 +746,7 @@ pub async fn unlock_environment(ctx: &mut Ctx, environment: &str) -> Result<Stri
     if existing.status != "active" {
         return Ok(format!("environment {environment} has no apply lease"));
     }
-    if existing.expires_at_ms > crate::now_millis() {
+    if existing.expires_at_ms > ctx.clock().now_millis() {
         bail!(
             "environment {environment} has an unexpired apply lease owned by {}; stop that controller and retry after lease expiry at {}",
             existing.owner,

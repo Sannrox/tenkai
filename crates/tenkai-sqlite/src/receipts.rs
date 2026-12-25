@@ -32,7 +32,7 @@ impl SqliteStore {
             &receipt.environment_id,
             owner,
             receipt.lease_generation,
-            tenkai::now_millis(),
+            self.now_millis(),
         )?;
         tx.execute(
             "INSERT INTO receipts(id,environment_id,plan_id,step_id,lease_generation,payload_json) VALUES(?1,?2,?3,?4,?5,?6)",

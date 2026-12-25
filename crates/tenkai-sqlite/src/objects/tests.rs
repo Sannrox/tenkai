@@ -350,7 +350,7 @@ fn legacy_graph_import_skips_copied_rows_and_does_not_bump_revision() {
     let object = Object::decode(payload.as_slice()).unwrap();
     {
         let tx = connection.transaction().unwrap();
-        upsert_object_in(&tx, &object, "tenkai").unwrap();
+        upsert_object_in(&tx, &object, tenkai::now_millis()).unwrap();
         tx.commit().unwrap();
     }
     let revision_before: u64 = connection

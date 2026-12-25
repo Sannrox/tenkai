@@ -1,8 +1,12 @@
 use super::*;
+use tenkai::clock::Clock;
 
 pub struct SqliteStore {
     pub(super) connection: Mutex<Connection>,
     pub(super) principal: String,
+    /// Decides when a lease or claim has lapsed. Record timestamps that decide
+    /// nothing keep reading the system clock.
+    clock: Clock,
 }
 
 /// Make every `transaction()` on `connection` take the write lock when it
@@ -44,6 +48,7 @@ impl SqliteStore {
         Ok(Self {
             connection: Mutex::new(open_file(path.as_ref(), true)?),
             principal: "tenkai".into(),
+            clock: Clock::system(),
         })
     }
 
@@ -53,6 +58,7 @@ impl SqliteStore {
         Ok(Self {
             connection: Mutex::new(open_file(path.as_ref(), false)?),
             principal: "tenkai".into(),
+            clock: Clock::system(),
         })
     }
 
@@ -85,6 +91,7 @@ impl SqliteStore {
         Ok(Self {
             connection: Mutex::new(open_file(path, true)?),
             principal: principal.into(),
+            clock: Clock::system(),
         })
     }
 
@@ -96,7 +103,18 @@ impl SqliteStore {
         Ok(Self {
             connection: Mutex::new(connection),
             principal: "tenkai".into(),
+            clock: Clock::system(),
         })
+    }
+
+    /// Judge leases and claims by `clock` instead of the system clock.
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub(super) fn now_millis(&self) -> i64 {
+        self.clock.now_millis()
     }
 
     pub fn schema_version(&self) -> Result<u32> {

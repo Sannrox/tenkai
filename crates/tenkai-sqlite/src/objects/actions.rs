@@ -78,7 +78,7 @@ impl SqliteStore {
             }
             let mut target = previous.clone();
             writes.apply_properties(&mut target);
-            upsert_object_in(&tx, &target, &self.principal)?;
+            upsert_object_in(&tx, &target, self.now_millis())?;
             record_changes(&tx, &previous, &target, &self.principal)?;
             insert_decision_in(
                 &tx,

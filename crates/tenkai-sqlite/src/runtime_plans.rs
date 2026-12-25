@@ -8,7 +8,7 @@ impl SqliteStore {
         owner: &str,
         expires_at: i64,
     ) -> Result<Option<RuntimeClaim>> {
-        let now = tenkai::now_millis();
+        let now = self.now_millis();
         if environment.is_empty() || plan_id.is_empty() || owner.is_empty() || expires_at <= now {
             return Err((StoreError::InvalidData {
                 kind: "runtime claim",
@@ -114,7 +114,7 @@ impl SqliteStore {
         generation: u64,
         expires_at: i64,
     ) -> Result<Option<RuntimeClaim>> {
-        let now = tenkai::now_millis();
+        let now = self.now_millis();
         if plan_id.is_empty() || owner.is_empty() || generation == 0 || expires_at <= now {
             return Err((StoreError::InvalidData {
                 kind: "runtime heartbeat",
@@ -197,7 +197,7 @@ impl SqliteStore {
                 .into())
             };
         }
-        if current.2 <= tenkai::now_millis() {
+        if current.2 <= self.now_millis() {
             return Err((StoreError::LeaseExpired {
                 environment: plan_id.into(),
                 generation,
