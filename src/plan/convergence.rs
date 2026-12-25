@@ -2082,10 +2082,17 @@ fn refuse_adopt_diffs(release_id: &str, changes: &[crate::spec_drift::TargetChan
         .iter()
         .filter(|change| !change.fields.is_empty())
         .flat_map(|change| {
-            change
-                .fields
-                .iter()
-                .map(|field| format!("{}/{} {}", change.kind, change.name, field.field))
+            change.fields.iter().map(|field| {
+                let named = format!("{}/{} {}", change.kind, change.name, field.field);
+                // A refused plan is not stored, so say here which volume
+                // differs. Volumes hold only names and sources, no values.
+                match (&field.from, &field.to) {
+                    (Some(live), Some(release)) if field.field == "volumes" => {
+                        format!("{named}: live {live}, release {release}")
+                    }
+                    _ => named,
+                }
+            })
         })
         .collect();
     if diffs.is_empty() {
@@ -8259,6 +8266,33 @@ allowed_providers = ["local"]
         assert_eq!(orphan.head, "-");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_adopt_refusal_says_which_volume_differs() {
+        use serde_json::json;
+        let pod = |image: &str, volumes: serde_json::Value| {
+            json!({"spec": {"template": {"spec": {
+                "containers": [{"name": "app", "image": image}],
+                "volumes": volumes
+            }}}})
+        };
+        let change = crate::spec_drift::compare_desired_live(
+            "Deployment",
+            "web",
+            &pod("app:1", json!([{"name": "tmp"}])),
+            Some(&pod("app:2", json!([]))),
+        );
+        let error = refuse_adopt_diffs("tenkai:release:api@1.0.0", &[change])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Deployment/web containers,"), "{error}");
+        assert!(
+            error.contains(
+                r#"Deployment/web volumes: live [], release [{"name":"tmp","source":{"emptyDir":true}}]"#
+            ),
+            "{error}"
+        );
     }
 
     #[tokio::test]

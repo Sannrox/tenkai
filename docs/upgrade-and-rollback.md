@@ -62,7 +62,9 @@ deployed when the catalog pin already matches the live target. Status lists
 live Helm, Kubernetes, and host workloads no recorded instance owns as
 `unmanaged`; planning skips an install over those names. Adopt never mutates
 the target. A live diff is refused with the changed fields; resolve it or
-approve a regular plan as the change. The adopt plan needs signed approval,
+approve a regular plan as the change. A field the manifest leaves out and the
+Kubernetes API server fills in, such as `replicas: 1` or `emptyDir` for a volume
+without a source, is not a diff. The adopt plan needs signed approval,
 embedded and remote. Remote adopt requires `--generation`. After adopt, drift
 and reconcile treat the instance like any other.
 

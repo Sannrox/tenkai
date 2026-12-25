@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+mod server_defaults;
+
 /// Inspect/status spelling when no fingerprint exists yet.
 pub const SPEC_DRIFT_UNKNOWN: &str = "unknown";
 /// Live spec matches what Tenkai applied.
@@ -144,6 +146,7 @@ pub struct TargetFieldChange {
 }
 
 /// Compare a desired render with the live object. Secret data is digested.
+/// Fields the API server completes on its own are not a change.
 pub fn compare_desired_live(
     kind: &str,
     name: &str,
@@ -160,7 +163,7 @@ pub fn compare_desired_live(
             from: None,
             to: Some("present".into()),
         }],
-        Some(live) => diff_canonical(kind, desired, live),
+        Some(live) => diff_canonical(kind, &server_defaults::complete(kind, desired, live), live),
     };
     TargetChange {
         kind: kind.into(),
@@ -1035,13 +1038,13 @@ mod tests {
     #[test]
     fn a_dropped_volume_is_named() {
         let desired = json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [{"name": "config", "configMap": {"name": "app"}}]
             }}}
         });
         let live = json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [
                     {"name": "config", "configMap": {"name": "app"}},
@@ -1053,6 +1056,114 @@ mod tests {
         assert_eq!(change.fields[0].field, "volumes");
         let from = change.fields[0].from.as_deref().unwrap();
         assert!(from.contains("cache"), "{from}");
+    }
+
+    /// #1632: the live side is what the API server stored for the desired one.
+    #[test]
+    fn only_what_the_api_server_completes_is_not_a_change() {
+        let pod = |volume: Value, env: Value| {
+            json!({"spec": {"template": {"spec": {
+                "containers": [{"name": "app", "image": "app:1", "env": [env]}],
+                "volumes": [volume, {"name": "config", "configMap": {"name": "app"}}]
+            }}}})
+        };
+        let desired = pod(
+            json!({"name": "tmp"}),
+            json!({"name": "POD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}),
+        );
+        let mut live = pod(
+            json!({"name": "tmp", "emptyDir": {}}),
+            json!({"name": "POD", "valueFrom": {
+                "fieldRef": {"apiVersion": "v1", "fieldPath": "metadata.name"}
+            }}),
+        );
+        live["spec"]["replicas"] = json!(1);
+        let policy = json!({"spec": {"podSelector": {}, "ingress": [{"ports": [{"port": 80}]}]}});
+        let live_policy = json!({"spec": {
+            "podSelector": {},
+            "ingress": [{"ports": [{"port": 80, "protocol": "TCP"}]}],
+            "policyTypes": ["Ingress"]
+        }});
+        let claim = json!({"spec": {"accessModes": ["ReadWriteOnce"]}});
+        let live_claim = json!({"spec": {
+            "accessModes": ["ReadWriteOnce"],
+            "storageClassName": "standard",
+            "volumeMode": "Filesystem",
+            "volumeName": "pvc-1"
+        }});
+        let fields = |kind: &str, desired: &Value, live: &Value| {
+            compare_desired_live(kind, "web", desired, Some(live))
+                .fields
+                .into_iter()
+                .map(|change| change.field)
+                .collect::<Vec<_>>()
+        };
+        for (kind, desired, live) in [
+            ("Deployment", &desired, &live),
+            ("NetworkPolicy", &policy, &live_policy),
+            ("PersistentVolumeClaim", &claim, &live_claim),
+        ] {
+            assert!(fields(kind, desired, live).is_empty(), "{kind}");
+        }
+
+        let changed = |object: &Value, pointer: &str, value: Value| {
+            let mut object = object.clone();
+            *object.pointer_mut(pointer).unwrap() = value;
+            object
+        };
+        let volumes = "/spec/template/spec/volumes";
+        for (kind, desired, live, field) in [
+            (
+                "Deployment",
+                &desired,
+                changed(
+                    &live,
+                    &format!("{volumes}/0"),
+                    json!({"name": "tmp", "hostPath": {"path": "/"}}),
+                ),
+                "volumes",
+            ),
+            (
+                "Deployment",
+                &desired,
+                changed(&live, volumes, json!([{"name": "tmp", "emptyDir": {}}])),
+                "volumes",
+            ),
+            (
+                "Deployment",
+                &desired,
+                changed(
+                    &live,
+                    "/spec/template/spec/containers/0/image",
+                    json!("app:2"),
+                ),
+                "containers",
+            ),
+            (
+                "Deployment",
+                &desired,
+                changed(&live, "/spec/replicas", json!(3)),
+                "replicas",
+            ),
+            (
+                "NetworkPolicy",
+                &policy,
+                changed(
+                    &live_policy,
+                    "/spec/policyTypes",
+                    json!(["Ingress", "Egress"]),
+                ),
+                "spec",
+            ),
+            (
+                "PersistentVolumeClaim",
+                &claim,
+                changed(&live_claim, "/spec/accessModes", json!(["ReadWriteMany"])),
+                "spec",
+            ),
+        ] {
+            assert_eq!(fields(kind, desired, &live), [field], "{kind}");
+        }
     }
 
     #[test]

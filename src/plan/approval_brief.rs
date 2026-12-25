@@ -470,13 +470,13 @@ mod tests {
     #[test]
     fn a_plan_that_deletes_a_volume_flags_it() {
         let desired = serde_json::json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [{"name": "config", "configMap": {"name": "app"}}]
             }}}
         });
         let live = serde_json::json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [
                     {"name": "config", "configMap": {"name": "app"}},
@@ -489,7 +489,7 @@ mod tests {
         let added =
             crate::spec_drift::compare_desired_live("Deployment", "web", &live, Some(&desired));
         let source_changed_desired = serde_json::json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [{"name": "config", "configMap": {"name": "app2"}}]
             }}}
@@ -520,7 +520,7 @@ mod tests {
                 .is_empty()
         );
         let many_live = serde_json::json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [
                     {"name": "cache", "emptyDir": {}},
@@ -531,7 +531,7 @@ mod tests {
             }}}
         });
         let many_desired = serde_json::json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [
                     {"name": "cache", "emptyDir": {}},
@@ -569,7 +569,7 @@ mod tests {
                 .is_empty()
         );
         let source_changed_many_desired = serde_json::json!({
-            "spec": {"template": {"spec": {
+            "spec": {"replicas": 1, "template": {"spec": {
                 "containers": [{"name": "app", "image": "app:1"}],
                 "volumes": [
                     {"name": "cache", "emptyDir": {}},

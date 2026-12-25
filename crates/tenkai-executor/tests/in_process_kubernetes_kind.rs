@@ -561,3 +561,205 @@ fn cluster_namespace_create_applies_labels_and_quota() {
         "namespace {name} must be gone after delete"
     );
 }
+
+/// Every field here is one the API server completes on its own (#1632).
+const SERVER_DEFAULTED: &str = r#"apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web
+data: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 80
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: web
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: web
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: web
+subjects:
+  - kind: ServiceAccount
+    name: web
+  - kind: Group
+    name: web
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web
+spec:
+  podSelector: {}
+  ingress: []
+  egress:
+    - ports:
+        - port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+spec:
+  defaultBackend:
+    service:
+      name: web
+      port:
+        number: 80
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: web
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          args: []
+          env:
+            - name: EMPTY
+              value: ""
+            - name: POD
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: CPUS
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.cpu
+          volumeMounts:
+            - name: scratch
+              mountPath: /scratch
+      volumes:
+        - name: scratch
+        - name: data
+          persistentVolumeClaim:
+            claimName: web
+        - name: tls
+          secret:
+            secretName: web-tls
+            optional: true
+            items:
+              - key: tls.crt
+                path: tls.crt
+        - name: tenkai-dependencies
+          configMap:
+            name: tenkai-dependencies-${TENKAI_INSTANCE}
+            optional: true
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+"#;
+
+#[test]
+#[ignore = "requires a kind cluster and TENKAI_CLUSTER_CONFIG"]
+fn fields_the_api_server_completes_are_not_target_changes() {
+    let kubeconfig = cluster_config();
+    let env = unique_env("def");
+    let root = std::env::temp_dir().join(&env);
+    let manifests = root.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(manifests.join("all.yaml"), SERVER_DEFAULTED).unwrap();
+    let request = request(&root, &kubeconfig, &env, "1.0.0");
+    let rendered = root.join("rendered.yaml");
+    std::fs::write(
+        &rendered,
+        SERVER_DEFAULTED.replace("${TENKAI_INSTANCE}", request.instance_name()),
+    )
+    .unwrap();
+    let rendered = rendered.to_str().unwrap();
+    for args in [
+        ["create", "namespace", env.as_str()].as_slice(),
+        &[
+            "apply",
+            "--server-side",
+            "--field-manager",
+            FIELD_MANAGER,
+            "-n",
+            &env,
+            "-f",
+            rendered,
+        ],
+    ] {
+        let output = kubectl(&kubeconfig, args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let executor = InProcessKubernetesExecutor::new(LiveKubeApi);
+
+    let changes = executor.render_target_changes(&request);
+    let drift = executor.observe_spec_drift(&request);
+    let removed = kubectl(
+        &kubeconfig,
+        &[
+            "patch",
+            "deployment",
+            "web",
+            "-n",
+            &env,
+            "--type=json",
+            "-p",
+            r#"[{"op":"remove","path":"/spec/template/spec/volumes/4"}]"#,
+        ],
+    );
+    let after_removal = executor.render_target_changes(&request);
+    let _ = kubectl(&kubeconfig, &["delete", "namespace", &env, "--wait=false"]);
+    let _ = std::fs::remove_dir_all(root);
+
+    let changed = changes
+        .unwrap()
+        .into_iter()
+        .filter(|change| !change.fields.is_empty())
+        .collect::<Vec<_>>();
+    assert!(changed.is_empty(), "{changed:#?}");
+    assert_eq!(drift.unwrap().status, "current");
+    assert!(removed.status.success(), "{removed:?}");
+    let changed = after_removal
+        .unwrap()
+        .into_iter()
+        .flat_map(|change| change.fields)
+        .map(|field| field.field)
+        .collect::<Vec<_>>();
+    assert_eq!(changed, ["volumes"]);
+}
