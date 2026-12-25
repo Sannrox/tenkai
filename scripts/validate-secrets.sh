@@ -102,22 +102,27 @@ refuse_literal() {
   token_value_allowed "$value" || fail "literal Tenkai token in ${file}"
 }
 
-# Set while the last added line named a token variable whose value follows.
-entry_open=0
+# Set while the last line named a token variable whose value follows:
+# `added` when the change wrote that line, `context` when it was there before.
+entry_open=""
 
+# `origin` is `added` or `context`. An entry is examined when the change wrote
+# its name or its value; a context line alone refuses nothing (#1751).
 scan_mapping() {
-  local file="$1" rest="$2" open="$entry_open"
-  entry_open=0
+  local file="$1" rest="$2" origin="$3" open="$entry_open"
+  entry_open=""
   [[ "$file" != scripts/validate-secrets.sh ]] || return 0
   if [[ "$rest" =~ $ENTRY_NAME ]]; then
     rest="${BASH_REMATCH[2]}"
-    open=1
-    [[ "$rest" =~ $ENTRY_VALUE ]] || entry_open=1
+    open="$origin"
+    [[ "$rest" =~ $ENTRY_VALUE ]] || entry_open="$origin"
   fi
-  if [[ "$open" -eq 1 && "$rest" =~ $ENTRY_VALUE ]]; then
+  if [[ -n "$open" && "$rest" =~ $ENTRY_VALUE ]]; then
+    [[ "$open" == added || "$origin" == added ]] || return 0
     refuse_literal "$file" "$(mapping_value "$file" "${BASH_REMATCH[2]}")"
     return 0
   fi
+  [[ "$origin" == added ]] || return 0
   while [[ "$rest" =~ $QUOTED_KEY ]]; do
     rest="${BASH_REMATCH[1]}"
     refuse_literal "$file" "$(mapping_value "$file" "$rest")"
@@ -178,9 +183,9 @@ scan_diff() {
   local file="" pem=0
   while IFS= read -r line; do
     case "$line" in
-      @@*) entry_open=0 ;;
+      @@*) entry_open="" ;;
       +++\ *)
-        entry_open=0
+        entry_open=""
         file="${line#+++ }"
         # Every diff below pins b/, whatever diff.mnemonicPrefix or
         # diff.noprefix the local git config sets.
@@ -203,7 +208,9 @@ scan_diff() {
     fi
     if [[ "$line" == +* ]]; then
       scan_line "$file" "${line#+}"
-      scan_mapping "$file" "${line#+}"
+      scan_mapping "$file" "${line#+}" added
+    elif [[ "$line" == " "* ]]; then
+      scan_mapping "$file" "${line# }" context
     fi
   done <<<"$diff"
 }
@@ -246,6 +253,26 @@ env: {TENKAI_GATE_TOKEN: tk9f2c7a1e4b8d}
 {"name":"TENKAI_MANAGEMENT_TOKEN","value":"tk9f2c7a1e4b8d"}
 EOF
 
+# The same for an entry of which the change wrote one line. `|` stands for the
+# line break; each line carries its diff marker.
+literal=tk9f2c7a1e4b8d
+while IFS= read -r text; do
+  if (scan_diff "+++ b/self-check.yaml"$'\n'"${text//|/$'\n'}") 2>/dev/null; then
+    fail "self-check: a literal token entry passed: ${text}"
+  fi
+done <<EOF
+ - name: TENKAI_GATE_TOKEN|-  value: replace-from-secret-store|+  value: ${literal}
+-- name: OTHER|+- name: TENKAI_GATE_TOKEN|   value: ${literal}
+EOF
+while IFS= read -r text; do
+  (scan_diff "+++ b/self-check.yaml"$'\n'"${text//|/$'\n'}") 2>/dev/null \
+    || fail "self-check: an entry the change did not write was flagged: ${text}"
+done <<EOF
+ - name: TENKAI_GATE_TOKEN|   value: ${literal}|+- name: OTHER
+   TENKAI_GATE_TOKEN: ${literal}|+  OTHER: x
+ - name: TENKAI_GATE_TOKEN|@@ -9 +9 @@|+  value: plain
+EOF
+
 base=""
 for candidate in origin/main refs/remotes/origin/main main "${GITHUB_BASE_REF:-}"; do
   if [[ -n "$candidate" ]] && git rev-parse --verify "$candidate" >/dev/null 2>&1; then
@@ -272,12 +299,12 @@ if [[ "$(git rev-parse "$base")" == "$(git rev-parse HEAD)" ]]; then
 fi
 if [[ "$base" == "${GITHUB_EVENT_BEFORE:-}" ]]; then
   # A force-push's old tip need not be an ancestor; diff the two trees.
-  committed="$(git diff --src-prefix=a/ --dst-prefix=b/ -U0 "${base}" HEAD)" || fail "cannot diff ${base} HEAD"
+  committed="$(git diff --src-prefix=a/ --dst-prefix=b/ -U1 "${base}" HEAD)" || fail "cannot diff ${base} HEAD"
 else
-  committed="$(git diff --src-prefix=a/ --dst-prefix=b/ -U0 "${base}...HEAD")" || fail "cannot diff ${base}...HEAD"
+  committed="$(git diff --src-prefix=a/ --dst-prefix=b/ -U1 "${base}...HEAD")" || fail "cannot diff ${base}...HEAD"
 fi
-worktree="$(git diff --src-prefix=a/ --dst-prefix=b/ -U0)" || fail "cannot diff the working tree"
-cached="$(git diff --src-prefix=a/ --dst-prefix=b/ --cached -U0)" || fail "cannot diff the index"
+worktree="$(git diff --src-prefix=a/ --dst-prefix=b/ -U1)" || fail "cannot diff the working tree"
+cached="$(git diff --src-prefix=a/ --dst-prefix=b/ --cached -U1)" || fail "cannot diff the index"
 scan_diff "${committed}"$'\n'"${worktree}"$'\n'"${cached}"
 
 printf 'secret path and diff checks ok\n'
