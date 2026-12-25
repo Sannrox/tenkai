@@ -989,7 +989,7 @@ document = "suite.json"
     }
 
     #[tokio::test]
-    async fn a_lost_topology_lease_during_activation_leaves_the_plan_running() {
+    async fn a_replica_whose_upgrade_lost_its_topology_lease_is_not_available() {
         let root = temp_root("lost-topology-during-step");
         let database = root.join("tenkai.db");
         let keys = root.join("keys");
@@ -1095,6 +1095,68 @@ document = "suite.json"
         );
         let plan = plan::load(&mut ctx, &plan_id).await.unwrap();
         assert_eq!(plan.state, crate::plan::PlanState::Running);
+
+        // Recovery fails the interrupted plan. Nobody saw how ledger-a ended,
+        // so it does not count towards the minimum when ledger-b is next.
+        ctx.held_execution_leases.clear();
+        crate::reconciler::Reconciler::new(
+            ctx.clone(),
+            crate::reconciler::Config {
+                initial_backoff: std::time::Duration::from_millis(100),
+                max_backoff: std::time::Duration::from_millis(250),
+                max_concurrency: 1,
+                skip_gates: false,
+                unapproved_development_reason: None,
+                approval_directory: None,
+                approval_trust_roots: None,
+                channel_promotion_policies: false,
+            },
+        )
+        .unwrap()
+        .run_once_for(&["ledger-a".into()])
+        .await
+        .unwrap();
+        let plan = plan::load(&mut ctx, &plan_id).await.unwrap();
+        assert_eq!(plan.state, crate::plan::PlanState::Failed);
+        let next = ExecutableWaveSpec::new(
+            "ledger-next",
+            "ledger",
+            "1.0.0",
+            "stable",
+            ["ledger-b".to_string()],
+            true,
+        )
+        .unwrap();
+        start_or_resume(&mut ctx, &next).await.unwrap();
+        let planned = advance(&mut ctx, "ledger-next", authorization)
+            .await
+            .unwrap();
+        sign_current_approvals(&keys, &database, &approvals, &trust, &planned).await;
+        let err = advance(&mut ctx, "ledger-next", authorization)
+            .await
+            .unwrap_err();
+        assert!(
+            err.downcast_ref::<crate::topology::AvailabilityRefused>()
+                .is_some_and(|refused| refused.0.contains("not healthy: ledger-a")),
+            "{err:#}"
+        );
+
+        // ledger-a may still serve, so it is not taken down beside ledger-c.
+        let mut object = crate::environment::environment(&mut ctx, "ledger-c")
+            .await
+            .unwrap();
+        object
+            .properties
+            .insert("deployment_health.ledger".into(), "unhealthy".into());
+        ctx.put(object).await.unwrap();
+        let err = crate::topology::require_availability(
+            &mut ctx,
+            "ledger-a",
+            "tenkai:release:ledger@1.0.0",
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("not healthy: ledger-c"), "{err:#}");
         let _ = std::fs::remove_dir_all(root);
     }
 

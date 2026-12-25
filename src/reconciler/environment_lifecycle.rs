@@ -516,7 +516,7 @@ async fn recover_or_detect_active_plan(ctx: &mut Ctx, environment: &str) -> Resu
     {
         return Ok(true);
     }
-    for mut abandoned in running {
+    for abandoned in running {
         // The run began in a process that is gone, so its duration is
         // unknown (#803).
         let observation = crate::feedback_observation::FeedbackObservation::capture(
@@ -540,19 +540,17 @@ async fn recover_or_detect_active_plan(ctx: &mut Ctx, environment: &str) -> Resu
                 },
             },
         );
-        plan::transition(
+        if !apply::fail_abandoned_plan(
             ctx,
-            &mut abandoned,
-            plan::Transition::new(
-                PlanState::Failed,
-                "controller stopped after execution began; lease expired before recovery",
-            ),
-            plan::Persistence::WithProviderEvents {
-                provider_events: &[],
-                observations: &[observation],
-            },
+            &abandoned.id,
+            environment,
+            apply::CONTROLLER_STOPPED,
+            &[observation],
         )
-        .await?;
+        .await?
+        {
+            return Ok(true);
+        }
     }
     Ok(false)
 }
@@ -564,7 +562,8 @@ mod tests {
 
     /// A plan left running by a controller that stopped is failed on
     /// recovery after a restart, leaving an observation with no duration:
-    /// the run began in a process that is gone (#803).
+    /// the run began in a process that is gone (#803). What the plan may have
+    /// left half changed is no longer healthy; a change it recorded is (#1761).
     #[tokio::test]
     async fn orphan_recovery_after_a_restart_leaves_an_observation() {
         let root = std::env::temp_dir().join(format!("tenkai-orphan-{}", uuid::Uuid::new_v4()));
@@ -599,9 +598,50 @@ mod tests {
             cluster_namespace: None,
             provision: None,
         };
-        let mut running = plan::create_from_steps(&mut ctx, "local", vec![step])
+        let recorded = Step {
+            product: "web".into(),
+            action: Action::Upgrade,
+            from: Some("0.9.0".into()),
+            release_id: "tenkai:release:web@1.0.0".into(),
+            ..step.clone()
+        };
+        // Out of service for a drill that also stopped: its restore must not
+        // record the replica healthy again.
+        let drilled = Step {
+            order: 1,
+            product: "queue".into(),
+            action: Action::Upgrade,
+            from: Some("0.9.0".into()),
+            release_id: "tenkai:release:queue@1.0.0".into(),
+            ..step.clone()
+        };
+        let cut_off = Step {
+            order: 2,
+            action: Action::Upgrade,
+            from: Some("0.9.0".into()),
+            ..step
+        };
+        let mut running =
+            plan::create_from_steps(&mut ctx, "local", vec![recorded, drilled, cut_off])
+                .await
+                .unwrap();
+        let mut object = crate::environment::environment(&mut ctx, "local")
             .await
             .unwrap();
+        for (key, value) in [
+            ("deployed.web", "1.0.0"),
+            ("deployment_health.web", "healthy"),
+            ("deployed.queue", "0.9.0"),
+            (
+                "deployment_health.queue",
+                crate::topology_drill::OUT_OF_SERVICE,
+            ),
+            ("deployed.api", "0.9.0"),
+            ("deployment_health.api", "healthy"),
+        ] {
+            object.properties.insert(key.into(), value.into());
+        }
+        ctx.put(object).await.unwrap();
         plan::transition(
             &mut ctx,
             &mut running,
@@ -610,6 +650,16 @@ mod tests {
         )
         .await
         .unwrap();
+        // An earlier recovery that also stopped blocks nobody.
+        ctx.acquire_lease(
+            apply::ENVIRONMENT_LEASE_NAMESPACE,
+            "local",
+            "runtime-completion:recovery:earlier",
+            1,
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         drop(ctx);
 
         let mut ctx = Ctx::embedded(&database).unwrap();
@@ -644,6 +694,13 @@ mod tests {
             plan::load(&mut ctx, &running.id).await.unwrap().state,
             PlanState::Failed
         );
+        let object = crate::environment::environment(&mut ctx, "local")
+            .await
+            .unwrap();
+        assert_eq!(object.properties["deployment_health.web"], "healthy");
+        assert_eq!(object.properties["deployment_health.queue"], "unhealthy");
+        assert_eq!(object.properties["deployment_health.api"], "unhealthy");
+        assert!(object.properties["deployment_error.api"].contains(&running.id));
         let _ = std::fs::remove_dir_all(root);
     }
 

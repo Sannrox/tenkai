@@ -485,16 +485,21 @@ async fn finalize_pending_attempts(
         );
     }
     if has_started_pending && stored_plan.state == PlanState::Running {
-        crate::plan::transition(
+        let failed = crate::apply::fail_abandoned_plan(
             ctx,
-            &mut stored_plan,
-            crate::plan::Transition::new(
-                PlanState::Failed,
-                "apply was interrupted; canary repair finalized the orphaned execution after its environment lease ended",
-            ),
-            crate::plan::Persistence::Standard,
+            plan_id,
+            &stored_plan.environment,
+            "apply was interrupted; canary repair finalized the orphaned execution after its environment lease ended",
+            &[],
         )
         .await?;
+        if !failed {
+            bail!(
+                "environment {} has an apply in progress; retry the repair of plan {plan_id} once it ends",
+                stored_plan.environment
+            );
+        }
+        stored_plan = crate::plan::load(ctx, plan_id).await?;
     }
     let mut repaired = 0;
     for mut attempt in attempts {

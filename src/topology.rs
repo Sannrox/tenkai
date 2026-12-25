@@ -204,8 +204,10 @@ pub(crate) fn deployment_health_key(product: &str) -> String {
     format!("deployment_health.{product}")
 }
 
-/// Serving is healthy for the product; available is serving with no plan
-/// left running. Doubt about a replica never waives the guard on it.
+/// Available is healthy for the product with no plan left running. Serving
+/// adds the replicas that may be up: one with a plan left running, and one
+/// whose interrupted plan recovery ended (#1761). Doubt about a replica never
+/// waives the guard on it.
 pub(crate) async fn replica_availability(
     ctx: &mut Ctx,
     topology: &TopologySection,
@@ -218,14 +220,17 @@ pub(crate) async fn replica_availability(
         let object = crate::environment::environment(ctx, member)
             .await
             .with_context(|| format!("topology {} replica {member}", topology.name))?;
-        if object
+        let interrupted = object
             .properties
-            .get(&key)
-            .is_none_or(|health| health != "healthy")
-        {
-            continue;
-        }
-        serving.insert(member.clone());
+            .contains_key(&format!("deployment_unknown_plan.{product}"));
+        match object.properties.get(&key).map(String::as_str) {
+            Some("healthy") => serving.insert(member.clone()),
+            Some("unhealthy") if interrupted => {
+                serving.insert(member.clone());
+                continue;
+            }
+            _ => continue,
+        };
         let running = crate::plan::list_for_environment(
             ctx,
             member,

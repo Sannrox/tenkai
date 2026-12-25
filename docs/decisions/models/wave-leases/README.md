@@ -9,9 +9,9 @@ show, what they leave out, and where the shipped code differs.
 
 | File | Checks | Expected |
 | --- | --- | --- |
-| `Availability.cfg` | three replicas, minimum two, with the crash rule repaired | no error |
+| `Availability.cfg` | three replicas, minimum two | no error |
 | `AvailabilityMinOne.cfg` | the same, two replicas and a minimum of one | no error |
-| `AvailabilityAsBuilt.cfg` | the shipped crash rule: recovery forgets a run that was cut off | `KeepsMinimum` violated |
+| `AvailabilityAsBuilt.cfg` | the rule before #1761: recovery forgets a run that was cut off | `KeepsMinimum` violated |
 | `AvailabilityStall.cfg` | a stall between the lease renewal and the mutation | `KeepsMinimum` violated |
 | `MutantNoTopologyLease.cfg` | no topology lease | `KeepsMinimum` violated |
 | `MutantNoHeldFence.cfg` | the renewal leaves out the topology lease | `KeepsMinimum` violated |
@@ -51,6 +51,6 @@ done
 
 The models mirror `src/wave/execution.rs`, `src/topology.rs`,
 `src/topology_drill.rs`, `src/apply/execution_lease.rs` and the plan recovery in
-`src/reconciler/environment_lifecycle.rs`. Change them, and run them again,
+`src/apply/abandoned_plan.rs`. Change them, and run them again,
 whenever any of these changes how a wave, topology or environment lease is
 taken, renewed or checked, or how an interrupted wave recovers.

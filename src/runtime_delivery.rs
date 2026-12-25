@@ -2212,15 +2212,13 @@ impl RuntimeDeliveryOperations {
                 // rollback, is the next plan.
                 if claim.completion_json.is_none() && plan.state == crate::plan::PlanState::Running
                 {
-                    let mut abandoned = plan;
-                    crate::plan::transition(
+                    // Refused by another lease holder, it is tried at the next poll.
+                    crate::apply::fail_abandoned_plan(
                         &mut ctx,
-                        &mut abandoned,
-                        crate::plan::Transition::new(
-                            crate::plan::PlanState::Failed,
-                            "controller stopped after execution began; lease expired before recovery",
-                        ),
-                        crate::plan::Persistence::Standard,
+                        &plan.id,
+                        environment,
+                        crate::apply::CONTROLLER_STOPPED,
+                        &[],
                     )
                     .await
                     .map_err(|error| RuntimeDeliveryError::Unavailable(error.to_string()))?;

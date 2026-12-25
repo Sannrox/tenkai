@@ -40,7 +40,7 @@ pub const OUTAGE_PROPERTY_PREFIX: &str = "topology_drill.outage";
 pub const SIGNING_DOMAIN: &[u8] = b"TENKAI-TOPOLOGY-DRILL-V2\0";
 const LEGACY_SIGNING_DOMAIN: &[u8] = b"TENKAI-TOPOLOGY-DRILL-V1\0";
 const SIGNATURE_LABEL: &str = "topology drill signature";
-const OUT_OF_SERVICE: &str = "out_of_service";
+pub(crate) const OUT_OF_SERVICE: &str = "out_of_service";
 
 fn outage_property(topology: &str, product: &str) -> String {
     format!("{OUTAGE_PROPERTY_PREFIX}.{topology}.{product}")
@@ -289,6 +289,11 @@ fn refuse_unless_ready(
 ) -> Result<()> {
     if !serving.contains(replica) {
         bail!("replica {replica} is not serving; a drill takes a serving replica out of service");
+    }
+    if !available.contains(replica) {
+        bail!(
+            "replica {replica} has a plan that is running or was interrupted; drill it once a run succeeds"
+        );
     }
     topology.check_availability(replica, serving, available)
 }

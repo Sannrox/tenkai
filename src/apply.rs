@@ -9,6 +9,7 @@ use crate::plan::{self, Action, Plan, PlanState, ReleasePin, Step};
 use crate::routing::RoutingConfigExecutor as _;
 use anyhow::{Context as _, Result, bail};
 
+mod abandoned_plan;
 mod cancel;
 mod continuation;
 mod execution_admission;
@@ -26,6 +27,7 @@ mod runtime_release;
 mod start_admission;
 mod step_lifecycle;
 
+pub(crate) use abandoned_plan::{CONTROLLER_STOPPED, fail_abandoned_plan};
 pub(crate) use cancel::hold_after_rollback;
 pub use cancel::{
     CancelApplyReport, ROLLBACK_REASON as ROLLBACK_HOLD_REASON, request as cancel_apply,

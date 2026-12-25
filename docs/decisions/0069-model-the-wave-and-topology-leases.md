@@ -42,8 +42,8 @@ reachable state. All runs have two controllers:
 
 | Bounds | Distinct states | Depth | Result |
 | --- | --- | --- | --- |
-| 3 replicas, minimum 2 (`Availability.cfg`) | 3,329,140 | 66 | no violation |
-| 2 replicas, minimum 1 (`AvailabilityMinOne.cfg`) | 458,847 | 57 | no violation |
+| 3 replicas, minimum 2 (`Availability.cfg`) | 4,476,655 | 79 | no violation |
+| 2 replicas, minimum 1 (`AvailabilityMinOne.cfg`) | 554,638 | 71 | no violation |
 | 2 environments, 4 commands (`Record.cfg`) | 122,743 | 41 | no violation |
 | 3 environments, 6 commands (`RecordThree.cfg`) | 1,940,331 | 60 | no violation |
 
@@ -133,13 +133,22 @@ The defects above describe `787580ba`. Repaired since:
 - The second and the fifth ([#1759](https://github.com/Sannrox/tenkai/issues/1759)):
   once a rollback is recorded, `wave resume` and `wave stop` are refused, and
   a repeated `wave rollback` records a rollback plan that already ran.
+- The first ([#1761](https://github.com/Sannrox/tenkai/issues/1761)): ending an
+  abandoned plan records every instance it may have left half changed as
+  `unhealthy`, in the same write. Such a replica does not count as available,
+  but it may still serve, so changing it needs the minimum too. The model
+  refuted two simpler repairs. Treating the replica as already down let a
+  second wave take it beside another one. Skipping a replica that was out for a
+  drill let the drill's restore record it as healthy.
 
 ## Consequences
 
-- Until the repairs land, after a controller dies during a wave, check the
-  interrupted replica before starting another wave or drill on its topology.
-- Until then, compare the deployed version of every environment with the
-  expected one after a rollback, even when the wave reports `rolled_back`.
+- After a controller dies during a wave, its replica holds back other waves on
+  the topology until a run succeeds there or `tenkaictl env reconcile` records
+  what is deployed.
+- Until the third repair lands, compare the deployed version of every
+  environment with the expected one after a rollback, even when the wave reports
+  `rolled_back`.
 
 ## Alternatives considered
 
