@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::environment_bindings::{EnvironmentBindings, OBSERVED_INSTANCE};
+use crate::plan::PlannedDeployments;
 
 /// Contract requirements use same-major semantic versions at or above the minimum.
 /// Profile version 2 also requires the minor to match below 1.0 (ADR 0043 §1).
@@ -359,6 +360,44 @@ pub struct CompatibilityOutcome {
 pub(crate) struct CompatibilityEval {
     pub outcome: CompatibilityOutcome,
     pub candidate_unmet: BTreeMap<String, String>,
+}
+
+impl CompatibilityEval {
+    /// Whether every failure is one of the candidate's own contracts.
+    pub(crate) fn only_own_contracts(&self) -> bool {
+        self.outcome.failures.iter().all(|failure| {
+            matches!(
+                failure,
+                CompatibilityFailure::MissingContract {
+                    dependent: None,
+                    ..
+                } | CompatibilityFailure::IncompatibleContract {
+                    dependent: None,
+                    ..
+                } | CompatibilityFailure::AmbiguousContract {
+                    dependent: None,
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Whether a provider that is not deployed yet could meet one of the
+    /// candidate's own contracts.
+    pub(crate) fn lacks_provider(&self) -> bool {
+        self.outcome.failures.iter().any(|failure| {
+            matches!(
+                failure,
+                CompatibilityFailure::MissingContract {
+                    dependent: None,
+                    ..
+                } | CompatibilityFailure::IncompatibleContract {
+                    dependent: None,
+                    ..
+                }
+            )
+        })
+    }
 }
 
 impl From<CompatibilityOutcome> for CompatibilityReport {
@@ -1565,6 +1604,24 @@ pub(crate) async fn report_eval(
     release: &str,
     instance: &str,
 ) -> Result<Option<CompatibilityEval>> {
+    report_eval_after(
+        ctx,
+        environment,
+        release,
+        instance,
+        &PlannedDeployments::default(),
+    )
+    .await
+}
+
+/// [`report_eval`] once the deployments in `planned` have succeeded.
+pub(crate) async fn report_eval_after(
+    ctx: &mut crate::client::Ctx,
+    environment: &str,
+    release: &str,
+    instance: &str,
+    planned: &PlannedDeployments,
+) -> Result<Option<CompatibilityEval>> {
     let release = if release.starts_with("tenkai:release:") {
         release.to_string()
     } else {
@@ -1592,15 +1649,16 @@ pub(crate) async fn report_eval(
     if object.properties.get("digest") != Some(&digest) {
         bail!("software compatibility release manifest digest changed");
     }
-    report_manifest(ctx, environment, &manifest, &digest, instance).await
+    report_manifest(ctx, environment, &manifest, &digest, instance, planned).await
 }
 
-pub(crate) async fn report_manifest(
+async fn report_manifest(
     ctx: &mut crate::client::Ctx,
     environment: &str,
     manifest: &crate::manifest::Manifest,
     digest: &str,
     instance: &str,
+    planned: &PlannedDeployments,
 ) -> Result<Option<CompatibilityEval>> {
     let Some(profile) = &manifest.compatibility else {
         return Ok(None);
@@ -1649,7 +1707,8 @@ pub(crate) async fn report_manifest(
         )));
     }
     let now = crate::now_millis();
-    let env = crate::environment::environment(ctx, environment).await?;
+    let mut env = crate::environment::environment(ctx, environment).await?;
+    planned.apply_to(&mut env);
     let mut installed: Vec<_> = env
         .properties
         .iter()
@@ -1786,23 +1845,58 @@ pub(crate) async fn require_release(
     release: &str,
     instance: &str,
 ) -> Result<()> {
-    match release_block(ctx, environment, release, instance).await? {
-        Some(blocked) => Err(blocked.into()),
-        None => Ok(()),
-    }
+    require_release_after(
+        ctx,
+        environment,
+        release,
+        instance,
+        &PlannedDeployments::default(),
+    )
+    .await
 }
 
-/// Why `release` may not run as `instance`, or `None` when it may.
-pub(crate) async fn release_block(
+async fn require_release_after(
     ctx: &mut crate::client::Ctx,
     environment: &str,
     release: &str,
     instance: &str,
-) -> Result<Option<CompatibilityBlocked>> {
-    Ok(report_eval(ctx, environment, release, instance)
-        .await?
-        .filter(|eval| !eval.outcome.failures.is_empty())
-        .map(|eval| CompatibilityBlocked::new(release, eval)))
+    planned: &PlannedDeployments,
+) -> Result<()> {
+    match report_eval_after(ctx, environment, release, instance, planned).await? {
+        Some(eval) if !eval.outcome.failures.is_empty() => {
+            Err(CompatibilityBlocked::new(release, eval).into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Before any of `steps` runs: every release they deploy may run in the
+/// environment as it is, or as the steps before it leave it. A removal and a
+/// re-wrap deploy nothing, so they are not checked.
+///
+/// A failed step stops the plan, and each release is checked again right
+/// before it is deployed, so a provider that fails never leaves its
+/// dependents deployed without it.
+pub(crate) async fn require_plan(
+    ctx: &mut crate::client::Ctx,
+    environment: &str,
+    steps: &[crate::plan::Step],
+) -> Result<()> {
+    for (index, step) in steps.iter().enumerate() {
+        if !step.deploys_release() || step.action == crate::plan::Action::Remove {
+            continue;
+        }
+        let (release, instance) = (&step.release_id, step.instance_name());
+        let Err(error) = require_release(ctx, environment, release, instance).await else {
+            continue;
+        };
+        if index == 0 || !error.is::<CompatibilityBlocked>() {
+            return Err(error);
+        }
+        let planned = PlannedDeployments::after(&steps[..index]);
+        require_release_after(ctx, environment, release, instance, &planned).await?;
+    }
+    Ok(())
 }
 
 /// Why a release is about to be activated.
@@ -1824,8 +1918,30 @@ pub(crate) async fn require_manifest(
     instance: &str,
     admission: Admission,
 ) -> Result<()> {
+    require_manifest_after(
+        ctx,
+        environment,
+        manifest,
+        digest,
+        instance,
+        admission,
+        &PlannedDeployments::default(),
+    )
+    .await
+}
+
+/// [`require_manifest`] once the deployments in `planned` have succeeded.
+pub(crate) async fn require_manifest_after(
+    ctx: &mut crate::client::Ctx,
+    environment: &str,
+    manifest: &crate::manifest::Manifest,
+    digest: &str,
+    instance: &str,
+    admission: Admission,
+    planned: &PlannedDeployments,
+) -> Result<()> {
     let release = format!("{}@{}", manifest.product.name, manifest.product.version);
-    let mut report = report_manifest(ctx, environment, manifest, digest, instance)
+    let mut report = report_manifest(ctx, environment, manifest, digest, instance, planned)
         .await
         .map_err(|_| {
             CompatibilityBlocked::new(

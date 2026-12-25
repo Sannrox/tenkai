@@ -98,6 +98,20 @@ impl Fixture {
     /// Publish and promote `product@version` with `deploy` lines appended to
     /// `[deploy]`, and subscribe the environment to it.
     async fn release(&mut self, product: &str, version: &str, deploy: &str) {
+        let options = crate::catalog::PublishOptions {
+            allow_unsigned_development: true,
+            ..Default::default()
+        };
+        self.release_with(product, version, deploy, options).await;
+    }
+
+    async fn release_with(
+        &mut self,
+        product: &str,
+        version: &str,
+        deploy: &str,
+        options: crate::catalog::PublishOptions,
+    ) {
         let dir = self.root.join(format!("{product}-{version}"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -107,16 +121,14 @@ impl Fixture {
             ),
         )
         .unwrap();
-        crate::catalog::publish(
-            &mut self.ctx,
-            &dir.join("tenkai.toml"),
-            &crate::catalog::PublishOptions {
-                allow_unsigned_development: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+        let manifest = dir.join("tenkai.toml");
+        if let (Some(signature), Some(roots)) = (&options.signature, &options.trust_roots) {
+            crate::dev_sign::sign_release(&self.root.join("keys"), &manifest, signature, roots)
+                .unwrap();
+        }
+        crate::catalog::publish(&mut self.ctx, &manifest, &options)
+            .await
+            .unwrap();
         let actor = crate::auth_context::test_management_context("release-executor");
         crate::catalog::promote(
             &mut self.ctx,
@@ -1277,4 +1289,316 @@ async fn identical_adopt_records_deployed_without_applying_and_retries_once() {
     .await
     .unwrap();
     assert_eq!(history.items.len(), 1, "{history:?}");
+}
+
+const PIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// Release `product@version` that requires and provides the given contracts
+/// at `(name, version)`, with current evidence for it. It is signed, so a
+/// runtime can ask for its package.
+async fn contract_release(
+    fixture: &mut Fixture,
+    product: &str,
+    version: &str,
+    requires: &[(&str, &str)],
+    provides: &[(&str, &str)],
+) {
+    let table = |contracts: &[(&str, &str)]| {
+        contracts
+            .iter()
+            .map(|(name, version)| format!("{name} = \"{version}\"\n"))
+            .collect::<String>()
+    };
+    let options = crate::catalog::PublishOptions {
+        signature: Some(fixture.root.join(format!("{product}-{version}.sig.json"))),
+        trust_roots: Some(fixture.root.join("release-trust.toml")),
+        ..Default::default()
+    };
+    fixture
+        .release_with(
+            product,
+            version,
+            &format!(
+                "install = \"true\"\n[compatibility]\nversion = 1\nmax_evidence_age_ms = 60000\n[compatibility.components.{product}.pin]\nkind = \"revision\"\nvalue = \"{PIN}\"\n[compatibility.components.{product}.requires]\n{}[compatibility.components.{product}.provides]\n{}",
+                table(requires),
+                table(provides)
+            ),
+            options,
+        )
+        .await;
+    let release = fixture
+        .ctx
+        .get(&crate::ontology::release_id(product, version))
+        .await
+        .unwrap()
+        .unwrap();
+    let map = |contracts: &[(&str, &str)]| {
+        contracts
+            .iter()
+            .map(|(name, version)| (name.to_string(), version.to_string()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let evidence = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "environment": "local",
+        "release_digest": release.properties["digest"],
+        "observed_at_ms": crate::now_millis() - 1_000,
+        "components": {product: {
+            "pin": {"kind": "revision", "value": PIN},
+            "requires": map(requires),
+            "provides": map(provides),
+        }},
+        "contracts": {},
+        "capabilities": [],
+        "schema_version": null,
+        "migration": "stable",
+    }))
+    .unwrap();
+    crate::software_compatibility::record_evidence(&mut fixture.ctx, "local", evidence)
+        .await
+        .unwrap();
+}
+
+fn order(plan: &crate::plan::Plan) -> Vec<&str> {
+    plan.steps
+        .iter()
+        .map(|step| step.product.as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn one_plan_installs_a_provider_before_the_dependents_bound_to_it() {
+    let mut fixture = Fixture::new("in-plan-provider").await;
+    let recorder = Arc::new(Recorder::default());
+    let executors = SoftwareExecutors::with_default(recorder.clone());
+    // Each dependent sorts before its provider by name.
+    contract_release(&mut fixture, "app", "1.0.0", &[("api", "1.0.0")], &[]).await;
+    contract_release(
+        &mut fixture,
+        "gateway",
+        "1.0.0",
+        &[("database", "1.0.0")],
+        &[("api", "1.0.0")],
+    )
+    .await;
+    contract_release(
+        &mut fixture,
+        "store",
+        "1.0.0",
+        &[],
+        &[("database", "1.0.0")],
+    )
+    .await;
+    crate::environment_bindings::bind(&mut fixture.ctx, "local", "gateway", "database", "store")
+        .await
+        .unwrap();
+    let error =
+        crate::environment_bindings::bind(&mut fixture.ctx, "local", "gateway", "database", "app")
+            .await
+            .unwrap_err()
+            .to_string();
+    assert!(
+        error.contains("app does not provide a satisfying version"),
+        "{error}"
+    );
+
+    let plan = crate::plan::create_with(&mut fixture.ctx, "local", &executors)
+        .await
+        .unwrap();
+    assert_eq!(order(&plan), ["store", "gateway", "app"]);
+    // A runtime asks for a later step before the server records the earlier
+    // ones, and gets the provider they deployed.
+    let package = super::runtime_release(&mut fixture.ctx, &plan, &plan.steps[1], false)
+        .await
+        .unwrap();
+    let document = crate::dependency_document::parse(&package.request.dependency_document)
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(
+            &document.contracts["database"],
+            crate::dependency_document::DependencyContract::Present { product, release, .. }
+                if product == "store" && release == "1.0.0"
+        ),
+        "{document:?}"
+    );
+
+    let outcomes = fixture.apply(&executors).await.unwrap();
+
+    assert_eq!(
+        statuses(&outcomes),
+        [StepOutcomeStatus::Succeeded; 3],
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        recorder.applied(),
+        ["store@1.0.0", "gateway@1.0.0", "app@1.0.0"]
+    );
+}
+
+#[tokio::test]
+async fn a_provider_that_fails_stops_the_plan_before_its_dependent() {
+    let mut fixture = Fixture::new("in-plan-provider-fails").await;
+    let recorder = Arc::new(Recorder::default());
+    let executors = SoftwareExecutors::with_default(recorder.clone());
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "2.0.0")], &[]).await;
+    contract_release(
+        &mut fixture,
+        "store",
+        "2.0.0",
+        &[],
+        &[("database", "2.0.0")],
+    )
+    .await;
+    recorder.fail_version("2.0.0");
+
+    fixture.apply(&executors).await.unwrap();
+
+    assert!(
+        !recorder.calls().iter().any(|call| call.contains("app@")),
+        "{:?}",
+        recorder.calls()
+    );
+    assert_eq!(fixture.deployed("store").await, None);
+    assert_eq!(fixture.deployed("app").await, None);
+    // Reconcile does not retry the failed provider, so the dependent waits.
+    let plan = crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+    assert!(plan.steps.is_empty(), "{:?}", plan.steps);
+    let environment = crate::environment::environment(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+    let hold = crate::environment::dependency_hold(&environment.properties, "app").unwrap();
+    assert_eq!(hold.contracts, [("database".into(), "2.0.0".into())]);
+}
+
+#[tokio::test]
+async fn a_dependent_follows_the_one_provider_whose_version_satisfies_it() {
+    let mut fixture = Fixture::new("in-plan-versions").await;
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "2.0.0")], &[]).await;
+    contract_release(&mut fixture, "db", "1.0.0", &[], &[("database", "1.0.0")]).await;
+    contract_release(
+        &mut fixture,
+        "store",
+        "1.0.0",
+        &[],
+        &[("database", "2.0.0")],
+    )
+    .await;
+
+    let plan = crate::plan::create_with(&mut fixture.ctx, "local", &executors)
+        .await
+        .unwrap();
+
+    assert_eq!(order(&plan), ["db", "store", "app"]);
+}
+
+/// Two new providers of one contract are as ambiguous as two deployed ones.
+#[tokio::test]
+async fn two_providers_in_one_plan_need_a_binding() {
+    let mut fixture = Fixture::new("in-plan-ambiguous").await;
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "1.0.0")], &[]).await;
+    for product in ["db", "store"] {
+        contract_release(
+            &mut fixture,
+            product,
+            "1.0.0",
+            &[],
+            &[("database", "1.0.0")],
+        )
+        .await;
+    }
+
+    let error = crate::plan::create_with(&mut fixture.ctx, "local", &executors)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("(db, store)"), "{error}");
+
+    crate::environment_bindings::bind(&mut fixture.ctx, "local", "app", "database", "store")
+        .await
+        .unwrap();
+    let plan = crate::plan::create_with(&mut fixture.ctx, "local", &executors)
+        .await
+        .unwrap();
+    assert_eq!(order(&plan), ["db", "store", "app"]);
+}
+
+/// A second provider that itself waits for the plan still counts: the
+/// dependent is not planned with the first one just because it was ready.
+#[tokio::test]
+async fn a_provider_that_waits_for_the_plan_still_makes_a_contract_ambiguous() {
+    let mut fixture = Fixture::new("in-plan-late-ambiguity").await;
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "1.0.0")], &[]).await;
+    contract_release(&mut fixture, "db", "1.0.0", &[], &[("database", "1.0.0")]).await;
+    contract_release(
+        &mut fixture,
+        "store",
+        "1.0.0",
+        &[("disk", "1.0.0")],
+        &[("database", "1.0.0")],
+    )
+    .await;
+    contract_release(&mut fixture, "volume", "1.0.0", &[], &[("disk", "1.0.0")]).await;
+
+    let error = crate::plan::create_with(&mut fixture.ctx, "local", &executors)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("(db, store)"), "{error}");
+    let plan = crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+    assert_eq!(order(&plan), ["db", "volume", "store"]);
+}
+
+/// The binding would leave the running dependent without its provider until
+/// the new one is deployed.
+#[tokio::test]
+async fn a_deployed_dependent_is_bound_only_to_a_deployed_provider() {
+    let mut fixture = Fixture::new("bind-deployed-dependent").await;
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "1.0.0")], &[]).await;
+    contract_release(&mut fixture, "db", "1.0.0", &[], &[("database", "1.0.0")]).await;
+    fixture.apply(&executors).await.unwrap();
+    assert_eq!(fixture.deployed("app").await.as_deref(), Some("1.0.0"));
+    contract_release(
+        &mut fixture,
+        "store",
+        "1.0.0",
+        &[],
+        &[("database", "1.0.0")],
+    )
+    .await;
+
+    let error =
+        crate::environment_bindings::bind(&mut fixture.ctx, "local", "app", "database", "store")
+            .await
+            .unwrap_err()
+            .to_string();
+
+    assert!(
+        error.contains("store does not provide a satisfying version"),
+        "{error}"
+    );
+}
+
+/// The runtime agent's release always runs last, so nothing in the same plan
+/// can count on it: the dependent waits and the agent is still delivered.
+#[tokio::test]
+async fn reconcile_holds_a_dependent_whose_provider_runs_after_it() {
+    let mut fixture = Fixture::new("in-plan-late-provider").await;
+    let agent = crate::runtime_self_upgrade::SELF_PRODUCT;
+    contract_release(&mut fixture, "app", "1.0.0", &[("agent", "1.0.0")], &[]).await;
+    contract_release(&mut fixture, agent, "1.0.0", &[], &[("agent", "1.0.0")]).await;
+
+    let plan = crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+
+    assert_eq!(order(&plan), [agent]);
 }

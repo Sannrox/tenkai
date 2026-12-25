@@ -3,7 +3,7 @@
 
 use super::*;
 use anyhow::{Context, Result, bail, ensure};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 struct PendingChange {
     product: String,
@@ -1015,10 +1015,25 @@ async fn compute_snapshot_with_policy(
     let mut product_instances: BTreeMap<String, Vec<(String, crate::manifest::DeployInstances)>> =
         BTreeMap::new();
     let mut recalled_upgrade = Vec::new();
-    for sub in subscriptions {
-        let product = sub.product;
-        let instance = sub.instance;
-        let ch = sub.channel;
+    // The environment's bindings, and the provider in this plan each waiting
+    // release was admitted with.
+    let mut providers_in_plan =
+        crate::environment_bindings::EnvironmentBindings::from_properties(&env_obj.properties);
+    // A release whose provider is not deployed waits for the rest of the plan
+    // and is checked again against what the plan will have deployed. The
+    // number is how many changes the last check knew of: once every waiting
+    // release was checked against all of them, no provider is coming.
+    let mut waiting: VecDeque<(crate::environment::Subscription, Option<usize>)> =
+        subscriptions.into_iter().map(|sub| (sub, None)).collect();
+    while let Some((sub, checked)) = waiting.pop_front() {
+        let settled = checked == Some(pending.len());
+        if settled && waiting.iter().any(|(_, other)| *other != checked) {
+            waiting.push_back((sub, checked));
+            continue;
+        }
+        let product = sub.product.clone();
+        let instance = sub.instance.clone();
+        let ch = sub.channel.clone();
         let channel = ch.properties.get("channel").cloned().unwrap_or_default();
         let channel_version = ch
             .properties
@@ -1046,14 +1061,18 @@ async fn compute_snapshot_with_policy(
         .await?;
         let desired = selected.version;
         let release = selected.release_id;
-        let instances_mode = readable_manifest(ctx, &release)
+        let deploy = readable_manifest(ctx, &release)
             .await?
-            .map(|manifest| manifest.deploy.instances)
-            .unwrap_or_default();
-        product_instances
-            .entry(product.clone())
-            .or_default()
-            .push((instance.clone(), instances_mode));
+            .map(|manifest| manifest.deploy);
+        if checked.is_none() {
+            product_instances.entry(product.clone()).or_default().push((
+                instance.clone(),
+                deploy
+                    .as_ref()
+                    .map(|deploy| deploy.instances)
+                    .unwrap_or_default(),
+            ));
+        }
         let mut admitted_recalled = false;
         if let Some(version) = env_obj
             .properties
@@ -1114,8 +1133,80 @@ async fn compute_snapshot_with_policy(
         } else {
             pin_release(ctx, &release, env).await?
         };
+        let planned = if checked.is_some() {
+            let on_host = deploy.is_some_and(|deploy| {
+                deploy.executor == Some(crate::software_executor::SoftwareExecutorKind::Host)
+            });
+            planned_providers(ctx, env, &pending, &host_products, on_host).await?
+        } else {
+            PlannedDeployments::default()
+        };
+        let eval = crate::software_compatibility::report_eval_after(
+            ctx, env, &release, &instance, &planned,
+        )
+        .await?;
+        // Contracts a provider of this plan meets, with that provider.
+        let met_in_plan: Vec<(String, String)> = eval
+            .iter()
+            .filter(|eval| eval.outcome.failures.is_empty())
+            .flat_map(|eval| &eval.outcome.satisfied_by)
+            .filter_map(|(contract, release)| {
+                let (provider, _) = release.rsplit_once('@')?;
+                planned
+                    .deploys(provider)
+                    .then(|| (contract.clone(), provider.to_string()))
+            })
+            .collect();
+        let mut blocked = eval.filter(|eval| !eval.outcome.failures.is_empty());
+        // A downgrade runs before its provider's step, so it cannot wait.
+        let downgrades = env_obj
+            .properties
+            .get(&format!("deployed.{instance}"))
+            .is_some_and(|current| classify_change(current, &desired) == Action::Downgrade);
+        // Another waiting release may turn out to offer the same contract,
+        // which makes it ambiguous, so the choice waits for that release.
+        let mut waits = !downgrades && blocked.as_ref().is_some_and(|eval| eval.lacks_provider());
+        if !settled && !met_in_plan.is_empty() {
+            for (other, _) in &waiting {
+                let head = other.channel.properties.get("current_release");
+                if let Some(head) = head.filter(|head| !head.is_empty())
+                    && let Some(profile) =
+                        crate::dependency_document::stored_profile_by_id(ctx, head).await?
+                {
+                    let (offers, _) = profile_provides_requires(&profile);
+                    waits |= met_in_plan
+                        .iter()
+                        .any(|(contract, _)| offers.contains_key(contract));
+                }
+            }
+        }
+        if !settled && waits {
+            // Checked again from the start, recall admission included.
+            if admitted_recalled {
+                recalled_upgrade.pop();
+            }
+            let known = if checked.is_some() { pending.len() } else { 0 };
+            waiting.push_back((sub, Some(known)));
+            continue;
+        }
+        // Whatever else in the plan offers the contract, this dependent runs
+        // after the provider that met it.
+        for (contract, provider) in &met_in_plan {
+            providers_in_plan.insert(&instance, contract, provider);
+        }
         if policy.observe_live {
-            match admit_reconcile_dependency(ctx, env, &release, &instance).await? {
+            // What blocks it only beside a provider of this plan must not
+            // stop that provider: it waits as if the provider were absent.
+            if checked.is_some()
+                && blocked
+                    .as_ref()
+                    .is_some_and(|eval| !eval.only_own_contracts())
+            {
+                blocked = crate::software_compatibility::report_eval(ctx, env, &release, &instance)
+                    .await?
+                    .filter(|eval| !eval.outcome.failures.is_empty());
+            }
+            match admit_reconcile_dependency(ctx, &release, blocked).await? {
                 DependencyAdmission::Hold {
                     release_id,
                     contracts,
@@ -1140,9 +1231,8 @@ async fn compute_snapshot_with_policy(
                     }
                 }
             }
-        } else if let Some(blocked) =
-            crate::software_compatibility::release_block(ctx, env, &release, &instance).await?
-        {
+        } else if let Some(eval) = blocked {
+            let blocked = crate::software_compatibility::CompatibilityBlocked::new(&release, eval);
             let at_target = env_obj
                 .properties
                 .get(&format!("deployed.{instance}"))
@@ -1692,6 +1782,7 @@ async fn compute_snapshot_with_policy(
         &target_profiles,
         &installed_profiles,
         &bindings,
+        &providers_in_plan,
         |provider, dependent| {
             let caller = crate::workload_identity::uri(env, dependent);
             let applied = crate::dependency_document::applied_peers(&env_obj, provider);
@@ -2190,21 +2281,53 @@ enum DependencyAdmission {
     Proceed,
 }
 
-/// Reconcile waits for an unmet required contract instead of failing the tick.
-async fn admit_reconcile_dependency(
+/// The providers in `pending` a waiting release may count on, because their
+/// step runs before its own: installs and upgrades this plan really makes. A
+/// paced upgrade is not made yet, the runtime agent's release always runs
+/// last, and a host release runs before every release that is not one.
+async fn planned_providers(
     ctx: &mut Ctx,
     env: &str,
+    pending: &[PendingChange],
+    host_products: &std::collections::HashSet<String>,
+    dependent_on_host: bool,
+) -> Result<PlannedDeployments> {
+    let paced = crate::upgrade_pace::any_configured(ctx).await?;
+    let mut planned = PlannedDeployments::default();
+    for entry in pending {
+        if !matches!(entry.action, Action::Install | Action::Upgrade)
+            || entry.product == crate::runtime_self_upgrade::SELF_PRODUCT
+            || (dependent_on_host && !host_products.contains(&entry.product))
+            || (paced
+                && entry.action == Action::Upgrade
+                && crate::upgrade_pace::holds_upgrade(
+                    ctx,
+                    env,
+                    &entry.product,
+                    entry.instance_name(),
+                    &entry.release.release_id,
+                    crate::now_millis(),
+                )
+                .await?
+                .is_some())
+        {
+            continue;
+        }
+        planned.deploy(entry.instance_name(), &entry.to, &entry.release.release_id);
+    }
+    Ok(planned)
+}
+
+/// Reconcile waits for an unmet required contract instead of failing the tick.
+/// `blocked` is the evaluation that refused `release`, if one did.
+async fn admit_reconcile_dependency(
+    ctx: &mut Ctx,
     release: &str,
-    instance: &str,
+    blocked: Option<crate::software_compatibility::CompatibilityEval>,
 ) -> Result<DependencyAdmission> {
-    let Some(eval) =
-        crate::software_compatibility::report_eval(ctx, env, release, instance).await?
-    else {
+    let Some(eval) = blocked else {
         return Ok(DependencyAdmission::Proceed);
     };
-    if eval.outcome.failures.is_empty() {
-        return Ok(DependencyAdmission::Proceed);
-    }
     let profile = stored_release_manifest(ctx, release).await?.compatibility;
     let Some(profile) = profile else {
         return Err(crate::software_compatibility::CompatibilityBlocked::new(release, eval).into());
@@ -2850,6 +2973,7 @@ fn contract_plan_order(
         target_profiles,
         installed_profiles,
         &bindings,
+        &bindings,
         |provider, dependent| {
             !installed
                 .iter()
@@ -2863,16 +2987,18 @@ fn contract_plan_order(
 /// says whether the provider's grant in this plan admits the dependent for
 /// the first time; such a provider restarts before the dependent deploys.
 /// `admits(provider, dependent, contract)` says whether the provider already
-/// admits the dependent for that contract.
+/// admits the dependent for that contract. `target_bindings` select providers
+/// among the plan's target releases.
 fn contract_plan_order_bound(
     pending: &[(&str, Action)],
     target_profiles: &BTreeMap<String, crate::software_compatibility::CompatibilityProfile>,
     installed_profiles: &BTreeMap<String, crate::software_compatibility::CompatibilityProfile>,
     bindings: &crate::environment_bindings::EnvironmentBindings,
+    target_bindings: &crate::environment_bindings::EnvironmentBindings,
     new_grant: impl Fn(&str, &str) -> bool,
     admits: impl Fn(&str, &str, &str) -> bool,
 ) -> Result<ContractPlanOrder> {
-    let target_edges = cross_release_contract_edges(target_profiles, bindings);
+    let target_edges = cross_release_contract_edges(target_profiles, target_bindings);
     let installed_edges = cross_release_contract_edges(installed_profiles, bindings);
     let remaining = overlay_profiles(installed_profiles, target_profiles, pending);
     crate::software_compatibility::refuse_unsatisfied_dependents(
@@ -4091,6 +4217,7 @@ mod tests {
             &profiles,
             &profiles,
             &bindings,
+            &bindings,
             |_, _| false,
             |_, _, _| false,
         )
@@ -4153,6 +4280,7 @@ mod tests {
             &profiles,
             &profiles,
             &bindings,
+            &bindings,
             |provider, dependent| provider == "db-b" && dependent == "app",
             |_, _, _| false,
         )
@@ -4182,6 +4310,7 @@ mod tests {
             &target,
             &installed,
             &crate::environment_bindings::EnvironmentBindings::default(),
+            &crate::environment_bindings::EnvironmentBindings::default(),
             |provider, dependent| provider == "database" && dependent == "app",
             |_, _, _| false,
         )
@@ -4204,6 +4333,7 @@ mod tests {
             &pending,
             &profiles,
             &profiles,
+            &bindings,
             &bindings,
             |provider, dependent| provider == "db-b" && dependent == "app",
             |_, _, _| false,
@@ -4244,6 +4374,7 @@ mod tests {
             &[("app", Action::Downgrade), ("db", Action::Downgrade)],
             &target,
             &installed,
+            &crate::environment_bindings::EnvironmentBindings::default(),
             &crate::environment_bindings::EnvironmentBindings::default(),
             |provider, dependent| provider == "db" && dependent == "app",
             |_, _, contract| contract == "database",
@@ -4637,6 +4768,7 @@ mod tests {
             &[("app", Action::Install), ("db", Action::Restart)],
             &target,
             &installed,
+            &crate::environment_bindings::EnvironmentBindings::default(),
             &crate::environment_bindings::EnvironmentBindings::default(),
             |_, _| false,
             |_, _, _| true,

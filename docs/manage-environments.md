@@ -513,7 +513,8 @@ tenkaictl env unbind prod app database
 
 Bindings are environment configuration: remote calls take `--generation` and
 `--reason` like facts. Binding to an instance that does not provide a
-satisfying version is refused. Unbinding a required contract on an installed
+satisfying version is refused. A dependent that is not deployed yet can be bound
+to a provider that is only subscribed. Unbinding a required contract on an installed
 dependent is refused. The dependency document names the provider instance;
 changing a binding re-renders the dependent.
 

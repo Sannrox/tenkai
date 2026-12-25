@@ -57,21 +57,7 @@ pub(super) async fn admit(
     plan: &mut Plan,
     policy: AdmissionPolicy<'_>,
 ) -> Result<Option<Vec<Outcome>>> {
-    // A removal deploys nothing, so it need not prove the release could
-    // still be deployed here.
-    for step in plan
-        .steps
-        .iter()
-        .filter(|step| step.deploys_release() && step.action != Action::Remove)
-    {
-        crate::software_compatibility::require_release(
-            ctx,
-            &plan.environment,
-            &step.release_id,
-            step.instance_name(),
-        )
-        .await?;
-    }
+    crate::software_compatibility::require_plan(ctx, &plan.environment, &plan.steps).await?;
     if !policy.skip_gates {
         if let Some(detail) = crate::exposure::plan_gate_with_admissions(
             ctx,
