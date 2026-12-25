@@ -1685,3 +1685,149 @@ async fn reconcile_holds_a_dependent_whose_provider_runs_after_it() {
 
     assert_eq!(order(&plan), [agent]);
 }
+
+async fn hold(fixture: &mut Fixture, instance: &str) -> crate::environment::DependencyHold {
+    let environment = crate::environment::environment(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+    crate::environment::dependency_hold(&environment.properties, instance).unwrap()
+}
+
+/// Planning ends once every waiting release was checked against the whole
+/// plan, however many wait for a provider that never comes.
+#[tokio::test]
+async fn reconcile_holds_every_dependent_whose_provider_never_comes() {
+    let mut fixture = Fixture::new("in-plan-no-provider").await;
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "1.0.0")], &[]).await;
+    contract_release(&mut fixture, "web", "1.0.0", &[("queue", "1.0.0")], &[]).await;
+
+    let plan = crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+
+    assert_eq!(order(&plan), [""; 0]);
+    for (instance, contract) in [("app", "database"), ("web", "queue")] {
+        let hold = hold(&mut fixture, instance).await;
+        assert_eq!(hold.contracts, [(contract.into(), "1.0.0".into())]);
+    }
+}
+
+/// A downgrade runs before the installs of its plan, so a provider installed
+/// by that plan would come too late for it.
+#[tokio::test]
+async fn reconcile_holds_a_downgrade_that_needs_a_provider_of_the_same_plan() {
+    let mut fixture = Fixture::new("in-plan-downgrade").await;
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    contract_release(&mut fixture, "app", "2.0.0", &[], &[]).await;
+    fixture.apply(&executors).await.unwrap();
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "1.0.0")], &[]).await;
+    contract_release(
+        &mut fixture,
+        "store",
+        "1.0.0",
+        &[],
+        &[("database", "1.0.0")],
+    )
+    .await;
+
+    let plan = crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+
+    assert_eq!(order(&plan), ["store"]);
+}
+
+/// The hold names the providers of this plan to choose from.
+#[tokio::test]
+async fn a_hold_names_the_ambiguous_providers_of_the_plan() {
+    let mut fixture = Fixture::new("in-plan-hold-candidates").await;
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "1.0.0")], &[]).await;
+    for product in ["db", "store"] {
+        contract_release(
+            &mut fixture,
+            product,
+            "1.0.0",
+            &[],
+            &[("database", "1.0.0")],
+        )
+        .await;
+    }
+
+    crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+
+    let hold = hold(&mut fixture, "app").await;
+    assert_eq!(
+        hold.candidates,
+        [("database".to_string(), vec!["db".into(), "store".into()])].into()
+    );
+}
+
+/// Waiting for a provider never hides that a release would break a deployed
+/// dependent.
+#[tokio::test]
+async fn reconcile_refuses_a_waiting_release_that_breaks_a_deployed_dependent() {
+    let mut fixture = Fixture::new("in-plan-breaks-dependent").await;
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    contract_release(&mut fixture, "app", "1.0.0", &[], &[("api", "1.0.0")]).await;
+    contract_release(&mut fixture, "web", "1.0.0", &[("api", "1.0.0")], &[]).await;
+    fixture.apply(&executors).await.unwrap();
+    contract_release(
+        &mut fixture,
+        "app",
+        "2.0.0",
+        &[("database", "1.0.0")],
+        &[("api", "2.0.0")],
+    )
+    .await;
+
+    let error = crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("needed by deployed web"), "{error}");
+}
+
+/// A dependent counts on a provider this plan installs, but not on an upgrade
+/// its channel's pace still holds back.
+#[tokio::test]
+async fn a_dependent_does_not_count_on_a_paced_upgrade() {
+    let mut fixture = Fixture::new("in-plan-paced").await;
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    contract_release(
+        &mut fixture,
+        "store",
+        "1.0.0",
+        &[],
+        &[("database", "1.0.0")],
+    )
+    .await;
+    crate::upgrade_pace::configure(&mut fixture.ctx, "store", "stable", Some(10_800_000))
+        .await
+        .unwrap();
+    contract_release(&mut fixture, "app", "1.0.0", &[("database", "1.0.0")], &[]).await;
+    let plan = crate::plan::create_with(&mut fixture.ctx, "local", &executors)
+        .await
+        .unwrap();
+    assert_eq!(order(&plan), ["store", "app"]);
+
+    fixture.apply(&executors).await.unwrap();
+    contract_release(
+        &mut fixture,
+        "store",
+        "1.1.0",
+        &[],
+        &[("database", "1.1.0")],
+    )
+    .await;
+    contract_release(&mut fixture, "web", "1.0.0", &[("database", "1.1.0")], &[]).await;
+    let plan = crate::plan::create_for_reconcile(&mut fixture.ctx, "local")
+        .await
+        .unwrap();
+
+    assert_eq!(order(&plan), [""; 0]);
+    let hold = hold(&mut fixture, "web").await;
+    assert_eq!(hold.contracts, [("database".into(), "1.1.0".into())]);
+}

@@ -900,6 +900,31 @@ mod tests {
         gone.unwrap();
     }
 
+    /// The command itself has exited, but a process it left behind has not.
+    #[tokio::test]
+    async fn waiting_for_a_group_outlasts_its_leader() {
+        let mut leader = std::process::Command::new(DEPLOY_SHELL)
+            .args(["-c", "sleep 60 &"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = leader.id() as i32;
+        leader.wait().unwrap();
+        let killed = std::cell::Cell::new(false);
+        let (waited, ()) = tokio::join!(
+            async {
+                wait_for_process_group_exit(group).await.unwrap();
+                killed.get()
+            },
+            async {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                killed.set(true);
+                assert_eq!(unsafe { libc::kill(-group, libc::SIGKILL) }, 0);
+            }
+        );
+        assert!(waited, "returned while a process of the group still ran");
+    }
+
     /// A group that never becomes signallable fails, so the mutation lock is
     /// not released over a process that may still run. Linux reports an
     /// unreaped member as alive, so only macOS can stage this.
