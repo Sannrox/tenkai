@@ -467,13 +467,7 @@ impl OperationalStore for SqliteStore {
                 "UPDATE runtime_claims SET progress_json=?4
                  WHERE plan_id=?1 AND owner=?2 AND generation=?3
                    AND expires_at>?5 AND completion_json IS NULL",
-                params![
-                    plan_id,
-                    owner,
-                    generation,
-                    progress_json,
-                    tenkai::now_millis()
-                ],
+                params![plan_id, owner, generation, progress_json, self.now_millis()],
             )? == 1)
         })()
         .map_err(Into::into)

@@ -80,7 +80,7 @@ impl SqliteStore {
         if exists {
             return Err((StoreError::already_exists("object", object.id)).into());
         }
-        upsert_object_in(&tx, &object, &self.principal)?;
+        upsert_object_in(&tx, &object, self.now_millis())?;
         tx.commit()
             .map_err(|error| StoreError::Database(error.to_string()))?;
         Ok(object)
@@ -90,7 +90,7 @@ impl SqliteStore {
         let mut connection = self.connection()?;
         let tx = connection.transaction()?;
         let previous = object_in(&tx, &object.id)?;
-        upsert_object_in(&tx, &object, &self.principal).map_err(anyhow::Error::from)?;
+        upsert_object_in(&tx, &object, self.now_millis()).map_err(anyhow::Error::from)?;
         if let Some(previous) = previous {
             record_changes(&tx, &previous, &object, &self.principal)?;
         }
@@ -148,7 +148,7 @@ impl SqliteStore {
             .optional()?,
             "object",
         )?;
-        upsert_object_in(&tx, &object, &self.principal).map_err(anyhow::Error::from)?;
+        upsert_object_in(&tx, &object, self.now_millis()).map_err(anyhow::Error::from)?;
         if let Some(previous) = previous {
             record_changes(&tx, &previous, &object, &self.principal)?;
         }
@@ -209,7 +209,7 @@ impl SqliteStore {
             .map(|object| object_in(&tx, &object.id))
             .collect::<AnyResult<Vec<_>>>()?;
         if let Some((namespace, key, token)) = lease {
-            require_active_lease_in(&tx, namespace, key, token)?;
+            require_active_lease_in(&tx, namespace, key, token, self.now_millis())?;
         }
         for (object, previous) in objects.iter().zip(previous) {
             anyhow::ensure!(
@@ -217,7 +217,7 @@ impl SqliteStore {
                 "embedded object {} does not exist",
                 object.id
             );
-            upsert_object_in(&tx, object, &self.principal).map_err(anyhow::Error::from)?;
+            upsert_object_in(&tx, object, self.now_millis()).map_err(anyhow::Error::from)?;
             if let Some(previous) = previous {
                 record_changes(&tx, &previous, object, &self.principal)?;
             }
@@ -337,7 +337,7 @@ impl SqliteStore {
         // of changing them in between.
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let previous = object_in(&tx, &object.id)?;
-        require_active_lease_in(&tx, namespace, key, fencing_token)?;
+        require_active_lease_in(&tx, namespace, key, fencing_token, self.now_millis())?;
         if create && previous.is_some() {
             return Err((StoreError::already_exists("object", object.id.clone())).into());
         }
@@ -348,7 +348,7 @@ impl SqliteStore {
                 object.id
             );
         }
-        upsert_object_in(&tx, &object, &self.principal).map_err(anyhow::Error::from)?;
+        upsert_object_in(&tx, &object, self.now_millis()).map_err(anyhow::Error::from)?;
         if let Some(previous) = previous {
             record_changes(&tx, &previous, &object, &self.principal)?;
         }

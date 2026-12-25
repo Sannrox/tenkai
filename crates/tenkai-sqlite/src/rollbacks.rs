@@ -37,7 +37,7 @@ impl SqliteStore {
             &rollback.environment_id,
             owner,
             rollback.lease_generation,
-            tenkai::now_millis(),
+            self.now_millis(),
         )?;
         tx.execute(
             "INSERT INTO rollbacks(id,environment_id,plan_id,lease_generation,intent_digest,checkpoint_json,status,status_detail) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -68,7 +68,7 @@ impl SqliteStore {
             &current.environment_id,
             owner,
             generation,
-            tenkai::now_millis(),
+            self.now_millis(),
         )?;
         if !current.status.allows(status) {
             return Err((StoreError::InvalidRollbackTransition {

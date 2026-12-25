@@ -70,7 +70,7 @@ fn import_objects(connection: &mut Connection) -> Result<()> {
                 return Ok(());
             };
             if !typed_object_exists(&tx, &object)? {
-                upsert_object_in(&tx, &object, "tenkai")?;
+                upsert_object_in(&tx, &object, tenkai::now_millis())?;
             }
             last_rank = rank;
             last_kind = kind;

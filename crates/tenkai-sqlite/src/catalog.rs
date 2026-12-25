@@ -172,7 +172,7 @@ impl SqliteStore {
         if tenkai::environment::retirement_from_configuration_json(&environment.configuration_json)
             .is_some()
         {
-            let now = tenkai::now_millis();
+            let now = self.now_millis();
             let active_claim: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runtime_claims
                  WHERE environment_id=?1 AND expires_at>?2 AND completion_json IS NULL)",

@@ -115,10 +115,26 @@ race if it copied that check.
 - The drills and the models stay. The model covers the design, the simulation
   covers the code under many schedules, and the drills cover real processes and
   the real database.
-- The simulation adds about 6 s to `cargo test`, plus its compile time.
-- #1693 landed the fence without the simulation (2026-12-25). Its tests drive
-  the real apply path through a promotion, but on fixed schedules. The
-  simulation is still open work.
+- #1693 landed the fence without the simulation (2026-12-25), tested on fixed
+  schedules. [#1741](https://github.com/Sannrox/tenkai/issues/1741) added the
+  simulation: `crates/tenkai-sqlite/tests/spoke_simulation.rs`, 20 seeds in
+  every `cargo test`. It drives real applies as well as receipts, and finds
+  the five faults above when they are planted.
+- It adds about 11 s to `cargo test` on eight cores, plus its compile time.
+  That is more than the prototype suggested, because a real apply makes about
+  a hundred store calls.
+- The SQLite store and the execution lease of an apply now read a `Clock`.
+  Timestamps that only record when something happened still use the system
+  clock.
+- `SpokeNode::acquire` and `SpokeNode::apply`, which only the drill calls, do
+  not ask the fence. On a restored copy that was never promoted, they resume a
+  lease the same host still held in the backup and record receipts at its
+  generation. Two of 200 extra seeds found this. Real applies on such a copy
+  are refused. The simulation therefore leads only on promoted copies; code
+  that gives these calls real work must add the fence first.
+- An apply renews its leases on real timers, not on the simulated clock. A
+  machine slow enough for one apply to reach them (several seconds) could
+  change a seed's trace.
 - Decision 6 was not taken up in full. The fence is read right before the
   effect, not in the same step.
   [ADR 0066](0066-model-spoke-standby-promotion.md) names the window that

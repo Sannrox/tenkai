@@ -243,7 +243,7 @@ impl Ctx {
                 ensure!(
                     lease.status == "active"
                         && lease.fencing_token == refresh.fencing_token
-                        && lease.expires_at_ms > crate::now_millis(),
+                        && lease.expires_at_ms > self.clock.now_millis(),
                     "lease {}/{} is not the active fenced holder",
                     refresh.namespace,
                     refresh.key
