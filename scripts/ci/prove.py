@@ -6,8 +6,8 @@ The `Proofs` workflow calls this; run it by hand the same way:
     python3 scripts/ci/prove.py --install   # once: the pinned prover
     python3 scripts/ci/prove.py [--harness stored_rules_never_narrow]
 
-The proofs are the `#[kani::proof]` functions of the core crate. Each covers
-every input within its bounds. A failed one prints the assertion that broke,
+The proofs are the `#[kani::proof]` and `#[kani::proof_for_contract]` functions
+of the core crate. Each covers every input within its bounds. A failed one prints the assertion that broke,
 and the run exits 1. So does a run that proved nothing.
 
 `--replay` also prints the rules that break a failed proof. It writes the
@@ -67,6 +67,7 @@ def prove_command(harness: str | None, replay: bool) -> list[str]:
         "--package=tenkai",
         "--lib",
         "-Zstubbing",
+        "-Zfunction-contracts",
         "-Zunstable-options",
         # The proved code is safe Rust, so the compiler covers its memory use;
         # checking it again costs about a third of the time.

@@ -1,7 +1,8 @@
 //! The grants a token gets from the grant file's rules and the stored ones
 //! (#847): the file stays authoritative for a principal it grants.
 //!
-//! `proofs.rs` proves that promise on these functions for every input within
+//! `proofs.rs` proves that promise, and the `kani::requires` and
+//! `kani::ensures` contracts here, on these functions for every input within
 //! its bounds; `scripts/ci/prove.py` runs it.
 
 #[cfg(not(kani))]
@@ -97,11 +98,15 @@ impl Default for RuleGrants<'_> {
 
 impl<'a> RuleGrants<'a> {
     /// Whether no rule matched (every valid rule grants a capability).
+    #[cfg_attr(kani,
+        kani::requires(self.scopes_grant()),
+        kani::ensures(|empty| *empty == !self.grants_anything()),
+    )]
     fn is_empty(&self) -> bool {
         self.fleet.is_empty() && self.scoped.is_empty()
     }
 
-    /// Add one matched rule.
+    /// Add one matched rule. It only ever adds, and a service stays one.
     fn add(&mut self, rule: &'a OidcGrantRule) -> Result<(), AuthError> {
         let capabilities = rule
             .capabilities
@@ -137,6 +142,15 @@ impl<'a> RuleGrants<'a> {
 
     /// The effective grants; refused when management is confined to more
     /// than one environment.
+    #[cfg_attr(kani,
+        kani::ensures(|resolved| resolved.is_err() == (self.scoped.len() > 1 && !self.manages_fleet())),
+        kani::ensures(|resolved| resolved.as_ref().map_or(true, |to|
+            to.environment.is_some() == (self.scoped.len() == 1 && !self.manages_fleet())
+            && to.channel_bindings.is_empty() == (self.manages_fleet() || self.channel_bindings.is_empty())
+            && to.product_bindings.is_empty() == (self.manages_fleet()
+                || self.unrestricted_publication
+                || self.product_bindings.is_empty()))),
+    )]
     fn resolve(&self) -> Result<EffectiveGrants<'a>, AuthError> {
         let mut capabilities = self.fleet.clone();
         let mut channel_bindings = self.channel_bindings.clone();
@@ -185,6 +199,7 @@ impl<'a> EffectiveGrants<'a> {
     /// Whether this grants at least what `base` does: every capability, the
     /// same principal kind, and no environment, channel or product binding
     /// that confines what `base` leaves open.
+    #[cfg_attr(kani, kani::ensures(|covers| !*covers || proofs::not_narrower(self, base)))]
     fn covers(&self, base: &Self) -> bool {
         let open = |after: &BTreeSet<&'a str>, before: &BTreeSet<&'a str>| {
             after.is_empty() || (!before.is_empty() && after.is_superset(before))

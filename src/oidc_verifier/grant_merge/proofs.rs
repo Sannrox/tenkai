@@ -1,4 +1,5 @@
-//! Proofs of the grant merge for every input within their bounds (#1670).
+//! Proofs of the grant merge and of its functions' contracts, for every input
+//! within their bounds (#1670, #1671).
 //! Collections and capability names are the stand-ins of `model.rs`.
 
 use super::model::{CAPABILITIES, NAMES};
@@ -99,21 +100,21 @@ fn allows(
         && (grant.product_bindings.is_empty() || grant.product_bindings.contains(&product))
 }
 
-fn assert_not_narrower(after: &EffectiveGrants<'_>, before: &EffectiveGrants<'_>) {
+/// Whether `after` allows whatever `before` does, to the same kind of
+/// principal. Checked for any one action, so for each of them.
+pub(super) fn not_narrower(after: &EffectiveGrants<'_>, before: &EffectiveGrants<'_>) -> bool {
     let capability = &CAPABILITIES[usize::from(kani::any::<u8>() % 4)];
     let [environment, channel, product] =
         [(); 3].map(|()| NAMES[usize::from(kani::any::<u8>() % 3)]);
-    kani::assume(allows(before, capability, environment, channel, product));
-    assert!(allows(after, capability, environment, channel, product));
-    assert!(after.principal_kind == before.principal_kind);
+    after.principal_kind == before.principal_kind
+        && (!allows(before, capability, environment, channel, product)
+            || allows(after, capability, environment, channel, product))
 }
 
-#[kani::proof]
+#[kani::proof_for_contract(EffectiveGrants::covers)]
 #[kani::unwind(8)]
-fn covers_means_not_narrower() {
-    let (after, before) = (effective(), effective());
-    kani::assume(after.covers(&before));
-    assert_not_narrower(&after, &before);
+fn covers_contract() {
+    effective().covers(&effective());
 }
 
 impl<'a> RuleGrants<'a> {
@@ -155,7 +156,7 @@ fn stored_rules_never_narrow() {
         principal_kind: file.principal_kind,
     };
     let merged = widen(RuleGrants::default(), start, stored.iter(), |_| {});
-    assert_not_narrower(&merged, &file);
+    assert!(not_narrower(&merged, &file));
 }
 
 #[kani::proof]
@@ -179,29 +180,85 @@ fn one_file_one_stored() {
     let Ok(merged) = &*merged else {
         panic!("the file's grant was refused")
     };
-    assert_not_narrower(merged, &base);
+    assert!(not_narrower(merged, &base));
 }
 
-/// `resolve` over any grants, up to one scoped set per name.
-#[kani::proof]
-#[kani::unwind(8)]
-fn management_is_confined_to_one_environment() {
-    let mut grants = std::mem::ManuallyDrop::new(RuleGrants::default());
-    grants.fleet = BTreeSet::from_bits(kani::any::<u8>() & 0b1111);
-    let mut confined = 0;
+/// What the contracts say about the grants.
+impl RuleGrants<'_> {
+    /// Every environment in `scoped` grants a capability.
+    pub(super) fn scopes_grant(&self) -> bool {
+        self.scoped.values().all(|scoped| !scoped.is_empty())
+    }
+    pub(super) fn grants_anything(&self) -> bool {
+        !self.fleet.is_empty() || self.scoped.values().any(|scoped| !scoped.is_empty())
+    }
+    pub(super) fn manages_fleet(&self) -> bool {
+        self.fleet.contains(&DeliveryCapability::Management)
+    }
+    /// Nothing `before` had is gone.
+    fn keeps(&self, before: &RuleGrants<'_>) -> bool {
+        self.fleet.is_superset(&before.fleet)
+            && NAMES.iter().all(|name| match before.scoped.get(name) {
+                None => true,
+                Some(before) => self
+                    .scoped
+                    .get(name)
+                    .is_some_and(|scoped| scoped.is_superset(before)),
+            })
+            && self.channel_bindings.is_superset(&before.channel_bindings)
+            && self.product_bindings.is_superset(&before.product_bindings)
+            && (self.unrestricted_publication || !before.unrestricted_publication)
+            && (self.principal_kind == PrincipalKind::Service
+                || before.principal_kind == PrincipalKind::Human)
+    }
+}
+
+/// Any grants, up to one scoped set per name.
+fn grants() -> std::mem::ManuallyDrop<RuleGrants<'static>> {
+    let any = effective();
+    let mut grants = RuleGrants {
+        fleet: any.capabilities,
+        scoped: BTreeMap::new(),
+        channel_bindings: any.channel_bindings,
+        product_bindings: any.product_bindings,
+        unrestricted_publication: kani::any(),
+        principal_kind: any.principal_kind,
+    };
     for name in NAMES {
         if kani::any() {
-            let scoped = BTreeSet::from_bits(kani::any::<u8>() & 0b1111);
-            confined += u8::from(scoped.contains(&DeliveryCapability::Management));
-            *grants.scoped.entry(name).or_default() = scoped;
+            *grants.scoped.entry(name).or_default() =
+                BTreeSet::from_bits(kani::any::<u8>() & 0b1111);
         }
     }
-    let fleet = grants.fleet.contains(&DeliveryCapability::Management);
-    let resolved = std::mem::ManuallyDrop::new(grants.resolve());
-    if let Ok(resolved) = &*resolved {
-        assert!(fleet || confined <= 1);
-        assert!(fleet || confined == 0 || resolved.environment.is_some());
-    }
+    std::mem::ManuallyDrop::new(grants)
+}
+
+#[kani::proof_for_contract(RuleGrants::is_empty)]
+#[kani::unwind(8)]
+fn is_empty_contract() {
+    grants().is_empty();
+}
+
+/// The contract of `add`. As attributes on the function it does not finish:
+/// the prover then also tracks every write.
+#[kani::proof]
+#[kani::unwind(8)]
+#[kani::stub(str::trim, untrimmed)]
+fn add_contract() {
+    let rule = std::mem::ManuallyDrop::new(rule());
+    let mut grants = grants();
+    kani::assume(grants.scopes_grant());
+    let before = grants.clone();
+    let added = std::mem::ManuallyDrop::new(grants.add(&rule));
+    assert!(grants.keeps(&before));
+    assert!(grants.scopes_grant());
+    assert!(added.is_err() || grants.grants_anything());
+}
+
+#[kani::proof_for_contract(RuleGrants::resolve)]
+#[kani::unwind(8)]
+fn resolve_contract() {
+    let _ = std::mem::ManuallyDrop::new(grants().resolve());
 }
 
 #[kani::proof]
