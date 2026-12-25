@@ -145,7 +145,8 @@ What the model does not cover, listed above, stays uncovered.
 
 - An operator who does not set `TENKAI_SPOKE_LEASE_DIR` must keep the old spoke
   stopped after a promotion. [spoke-standby.md](../spoke-standby.md) says so.
-- Wave and topology leases remain unmodeled. They are the next candidate.
+- Wave and topology leases are modeled in
+  [ADR 0069](0069-model-the-wave-and-topology-leases.md).
 
 ## Alternatives considered
 

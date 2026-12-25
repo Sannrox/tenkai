@@ -68,3 +68,4 @@
 - [0066 — Model spoke standby promotion; fence applies with the promoted generation](0066-model-spoke-standby-promotion.md) (Proposed)
 - [0067 — Simulate spoke promotion with seeded schedules; do not simulate the hub](0067-simulate-spoke-promotion.md) (Proposed)
 - [0068 — Continue independent steps after a failed step](0068-continue-independent-steps-after-a-failure.md)
+- [0069 — Model the wave and topology leases](0069-model-the-wave-and-topology-leases.md) (Proposed)
