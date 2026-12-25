@@ -4,7 +4,7 @@ use tenkai::{clock::Clock, spoke_standby};
 use crate::args::SpokeStandbyCommand;
 
 /// Spoke-standby profile commands need no Tenkai operational store.
-pub(crate) fn run(command: &SpokeStandbyCommand) -> Result<()> {
+pub(crate) async fn run(command: &SpokeStandbyCommand) -> Result<()> {
     match command {
         SpokeStandbyCommand::Validate { profile } => {
             let profile = spoke_standby::SpokeStandbyProfile::load(profile)?;
@@ -53,9 +53,11 @@ pub(crate) fn run(command: &SpokeStandbyCommand) -> Result<()> {
                 &profile,
                 signing_key,
                 tenkai_sqlite::open_spoke,
+                |path| tenkai_sqlite::embedded_ctx(path),
                 tenkai_sqlite::copy_store_file,
                 &Clock::system(),
-            )?;
+            )
+            .await?;
             if let Some(path) = out {
                 spoke_standby::write_evidence(path, &evidence.evidence)?;
             }

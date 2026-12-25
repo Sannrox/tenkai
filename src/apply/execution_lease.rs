@@ -184,6 +184,7 @@ async fn claim_environment_with_options(
     // Every new environment lease, whether from reconcile, an API apply or
     // a configuration change, needs a trusted clock.
     crate::clock_guard::require_trusted_time("environment lease grant")?;
+    ctx.require_spoke_writer().await?;
     let now = crate::now_millis();
     if crate::environment::environment_retirement(ctx, environment)
         .await?
@@ -323,6 +324,16 @@ pub(crate) async fn refresh_environment_lease(
 }
 
 async fn refresh_environment_lease_inner(ctx: &mut Ctx, lease: &EnvironmentLease) -> Result<()> {
+    // A copy promoted since the grant is a lost fence, not a failed step:
+    // recovery would touch the target beside the new writer.
+    if let Err(refusal) = ctx.require_spoke_writer().await {
+        return Err(ExecutionFenceLost {
+            namespace: ENVIRONMENT_LEASE_NAMESPACE.into(),
+            key: lease.environment.clone(),
+            detail: format!("{refusal:#}"),
+        }
+        .into());
+    }
     let now = crate::now_millis();
     let mut refreshes = Vec::new();
     let mut held_slots = Vec::new();

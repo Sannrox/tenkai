@@ -3,7 +3,8 @@
 A bounded TLA+ model of spoke standby promotion as
 [spoke-standby.md](../../../spoke-standby.md) documents it.
 [ADR 0066](../../0066-model-spoke-standby-promotion.md) records what it shows,
-what it leaves out, and where the shipped code differs.
+what it leaves out, and how the shipped fence differs from a runtime that
+refuses older generations.
 
 | File | Checks | Expected |
 | --- | --- | --- |
@@ -16,7 +17,10 @@ what it leaves out, and where the shipped code differs.
 | `MutantNoReceiptCheck.cfg` | a recorded step is not skipped | `NoReceiptReplay` violated |
 | `UnpromotedCopy.cfg` | a restored copy is written without a promotion | `OneWriterPerGeneration` violated |
 | `SeparateLocks.cfg` | promotions use separate lock directories | `OneWriterPerGeneration` violated |
-| `AsWired.cfg` | applies ignore the promoted generation and nothing fences them | `OneWriterPerGeneration` violated |
+| `AsBuilt.cfg` | what applies do with `TENKAI_SPOKE_LEASE_DIR` set, `OneWriterPerGeneration` only | no error |
+| `AsBuiltNoStall.cfg` | the same without a stall between the check and the effect, all three properties | no error |
+| `AsBuiltStall.cfg` | the same as `AsBuilt.cfg`, all three properties | `NoStaleEffect` or `NoReceiptReplay` violated |
+| `AsWired.cfg` | what applies did before #1693: no promoted generation, no fence | `OneWriterPerGeneration` violated |
 
 Run it with the TLA+ tools 1.7.4 (`tla2tools.jar`, SHA-256
 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`) on
@@ -29,6 +33,6 @@ for cfg in *.cfg; do
 done
 ```
 
-The model mirrors `src/spoke_standby.rs` and `grant_lease` in
+The model mirrors `src/spoke_standby.rs`, `src/spoke_fence.rs` and `grant_lease` in
 `crates/tenkai-sqlite/src/plans.rs`. Change it, and run it again, whenever
-either changes how a spoke lease is taken, promoted or checked.
+any of them changes how a spoke lease is taken, promoted or checked.

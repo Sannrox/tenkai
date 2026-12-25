@@ -1,6 +1,6 @@
 //! Embedded construction, outcome inspection, and Plan retarget ticks.
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
@@ -69,6 +69,7 @@ impl Ctx {
             trust_sources: None,
             execution_capabilities: None,
             held_execution_leases: Vec::new(),
+            spoke_fence: None,
             plan_proposer: None,
             release_reads: std::sync::Weak::new(),
         }
@@ -103,6 +104,7 @@ impl Ctx {
             trust_sources: None,
             execution_capabilities: None,
             held_execution_leases: Vec::new(),
+            spoke_fence: None,
             plan_proposer: None,
             release_reads: std::sync::Weak::new(),
         }
@@ -132,6 +134,25 @@ impl Ctx {
     pub fn with_trust_sources(mut self, sources: Arc<crate::trust_posture::TrustSources>) -> Self {
         self.trust_sources = Some(sources);
         self
+    }
+
+    /// Execute work only while this store is the copy of the spoke that was
+    /// promoted last. `None` leaves the check off.
+    pub fn with_spoke_fence(mut self, fence: Option<crate::spoke_fence::SpokeFence>) -> Self {
+        self.spoke_fence = fence.map(Arc::new);
+        self
+    }
+
+    /// Refuse when another copy of this spoke store may be the writer. Passes
+    /// on a host without a spoke fence.
+    pub(crate) async fn require_spoke_writer(&self) -> Result<()> {
+        let Some(fence) = &self.spoke_fence else {
+            return Ok(());
+        };
+        let store = self
+            .operational_store()
+            .context("the spoke fence needs an embedded operational store")?;
+        fence.require_writer(&*store).await
     }
 
     pub(crate) fn trust_sources(&self) -> Option<&crate::trust_posture::TrustSources> {

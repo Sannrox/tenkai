@@ -258,7 +258,7 @@ async fn run(mut cli: Cli, effective_command: &mut Option<CommandName>) -> Resul
         return dark_site::run(command);
     }
     if let Command::SpokeStandby { command } = &cli.command {
-        return spoke_standby::run(command);
+        return spoke_standby::run(command).await;
     }
     if let Command::Registry {
         command:

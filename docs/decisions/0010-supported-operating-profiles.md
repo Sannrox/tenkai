@@ -314,7 +314,9 @@ apply. A one- or two-node site uses the [spoke-standby profile](../spoke-standby
 - Promotion is a signed operator action. Automatic promotion requires a
   witness or a storage-level exclusive lock. Two nodes and a timeout alone
   are refused (`fencing_lease::require_auto_promote`).
-- Promotion fences the old generation. Site runtimes refuse it.
+- Promotion fences the old generation. With `TENKAI_SPOKE_LEASE_DIR` set, the
+  old spoke refuses its own applies (#1693,
+  [ADR 0066](0066-model-spoke-standby-promotion.md)).
 - A two-node drill with egress blocked produces signed evidence of the
   interruption window, the loss bound, remaining single points of failure,
   no duplicate apply, and refusal of the returning writer.

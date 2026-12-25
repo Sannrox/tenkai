@@ -84,6 +84,8 @@ pub struct Ctx {
     execution_capabilities:
         Option<Arc<dyn crate::execution_capabilities::ExecutionCapabilitySource>>,
     pub(crate) held_execution_leases: Vec<HeldExecutionLease>,
+    /// Set on a spoke that answers to a shared lease folder (#1693).
+    spoke_fence: Option<Arc<crate::spoke_fence::SpokeFence>>,
     plan_proposer: Option<crate::plan::PlanProposer>,
     /// Open while a planning call shares its release reads (#1575).
     release_reads: std::sync::Weak<release_reads::ReleaseReads>,

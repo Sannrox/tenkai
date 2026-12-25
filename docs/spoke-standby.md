@@ -10,10 +10,8 @@ operational store, and the writer role is the same one the hub uses. Each
 applied step is a receipt stamped with the lease generation. The two-node
 promotion rule comes from the shared `fencing-lease` crate.
 
-> **Known gap ([#1693](https://github.com/Sannrox/tenkai/issues/1693)):**
-> applies do not use the promoted generation yet, so a promotion does not stop
-> the old spoke. Keep the old spoke stopped, and do not run a restored copy
-> before promoting it.
+Set `TENKAI_SPOKE_LEASE_DIR` on every member, or a promotion does not stop the
+old spoke. See [Fencing the old spoke](#fencing-the-old-spoke).
 
 ## Static stability
 
@@ -50,7 +48,8 @@ command can run at once.
 Promotion takes over the restored lease once the old writer's lease has
 lapsed, so the standby writes at the next generation. It is refused while
 that lease is still live. The signed statement is written next to the store
-as `<store>.promotion.json`. To roll back, restore the same backup again.
+as `<store>.promotion.json`. To roll back, restore the same backup again and
+promote it.
 
 Restoring a backup rewinds its lease, so the generation cannot come from the
 store alone. `--lease-dir` is a lock directory kept outside the backup and
@@ -58,12 +57,9 @@ used by every member: storage both spokes mount, or a directory the
 operator moves to the promoting member. Each promotion claims it and gets a
 higher fencing token, and the promoted generation starts from that token.
 Promoting a restored or rolled-back copy, on either member, therefore still
-fences every earlier promotion. Keep the directory across restores. Two
+outranks every earlier promotion. Keep the directory across restores. Two
 members with separate fresh directories can issue the same generation, and
-runtimes cannot tell those writers apart.
-
-Site runtimes are the fence: once they see a later generation they refuse
-every earlier writer, whichever copy it runs on.
+nothing can tell those writers apart.
 
 The statement is signed before the store changes and is stored with the
 lease takeover in one transaction. A promotion that fails on the key leaves
@@ -76,9 +72,58 @@ Automatic promotion happens only with a witness vote or a storage-level
 exclusive lock (a lock file every member mounts, a PostgreSQL row lock, or a
 Kubernetes Lease). Two nodes and a timeout alone are refused.
 
-On promotion the old generation is fenced. Site runtimes refuse work that
-presents it, and the store refuses a receipt stamped with it. Receipts
-restored from the backup are not executed again.
+Receipts restored from the backup are not executed again.
+
+## Fencing the old spoke
+
+Every member names the shared lock directory in its environment, for
+`tenkaictl` and `tenkai-server` alike:
+
+```bash
+export TENKAI_SPOKE_LEASE_DIR=/var/lib/tenkai/spoke-locks
+```
+
+The spoke then works only while its store is the copy that was promoted last.
+It checks this before each environment lease grant and renewal, so also right
+before each deploy command. The server also checks it on each request a pull
+runtime makes for work.
+
+| Refusal | Meaning | Action |
+| --- | --- | --- |
+| `never promoted at its current path` | A new store, a restored one, or a database file copied to another path | Promote it, if it is to be the writer |
+| `records a later promotion` | Another copy took over | Stop this spoke, or promote it again |
+| `no record of this spoke's promotion` | The directory is not the one this store was promoted with | Restore the directory, or promote again |
+| `could not be read`, `did not answer` | The directory is missing, unmounted or hanging | Bring it back. Applies stop until then |
+
+What this asks of an operator:
+
+- **Promote the first writer too,** once, after `init` and before its first
+  apply.
+- **Mount the directory on both spokes.** A directory that is carried from one
+  spoke to the other cannot stop a spoke that kept a copy of it.
+- **Check the mount before you promote.** `promote` creates a missing
+  `--lease-dir`, and a new directory starts again at the first generation.
+- **Never copy `<store>.promotion.json`.** It marks the one place where the
+  store was promoted. Backups leave it out, and a restore deletes the one at
+  its destination.
+- **A promotion that fails after it claimed the directory also stops the old
+  spoke.** Promote again, on either spoke.
+
+A promotion also stops an apply that is running on the old spoke. Its current
+deploy command is killed within seconds, no rollback runs there, and the target
+may be left partly installed. Create a new plan on the promoted spoke.
+
+Without the setting nothing is refused, and a returning old spoke can still
+apply. Keep it stopped, and do not run a restored copy before promoting it.
+
+After a promotion, execution generations start at the promoted generation, with
+or without the setting. Deploy commands receive theirs as
+`TENKAI_FENCING_GENERATION`, so two promoted copies never use the same one.
+
+One window remains. The check and the deploy command are two steps. A spoke
+that stalls between them, for example a paused virtual machine, can still start
+that one command after a later promotion. The command carries the older
+generation, so a target that remembers the highest one can refuse it.
 
 ## Published bounds
 
@@ -88,7 +133,7 @@ The profile publishes, and the drill measures:
 | --- | --- |
 | Interruption window | Time from killing the writer until the standby holds the next generation |
 | Acknowledged-loss bound | `backup_interval_ms` |
-| Remaining single points of failure | The surviving node, its SQLite file, the backup set, the promotion key |
+| Remaining single points of failure | The surviving node, its SQLite file, the backup set, the promotion key, and the shared lock directory |
 
 The word "available" is reserved until a drill has passed.
 
@@ -104,9 +149,11 @@ tenkaictl spoke-standby drill \
   --out spoke-standby-drill.json
 ```
 
-The drill kills the writer, promotes the standby through the signed action,
-checks that the restored apply is not executed twice, and checks that the old
-generation is refused when that spoke returns. The evidence is
+The drill kills the writer during an apply and promotes the standby through
+the signed action. It checks that the restored copy cannot apply before that,
+that the restored apply is not executed twice, and that the old spoke can
+neither finish its apply nor start one when it returns. Both spokes hold the
+lease a real apply holds, and answer to the same fence. The evidence is
 `tenkai.spoke-standby-drill.v2`, signed the same way as other operator drills
 ([#691](https://github.com/Sannrox/tenkai/issues/691)); see
 [Evidence format](#evidence-format).

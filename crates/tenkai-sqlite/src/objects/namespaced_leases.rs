@@ -32,10 +32,10 @@ impl SqliteStore {
         {
             return Err((StoreError::already_exists("lease", format!("{namespace}/{key}"))).into());
         }
-        let generation = current
-            .as_ref()
-            .map(|lease| lease.generation.saturating_add(1))
-            .unwrap_or(1);
+        let generation = crate::plans::next_execution_generation(
+            &tx,
+            current.as_ref().map(|lease| lease.generation),
+        )?;
         let lease = Lease {
             namespace: namespace.into(),
             key: key.into(),
@@ -176,7 +176,7 @@ impl SqliteStore {
         let lease = Lease {
             namespace: namespace.into(),
             key: key.into(),
-            generation: current.generation.saturating_add(1),
+            generation: crate::plans::next_execution_generation(&tx, Some(current.generation))?,
             fencing_token: uuid::Uuid::new_v4().to_string(),
             owner: owner.into(),
             status: "active".into(),

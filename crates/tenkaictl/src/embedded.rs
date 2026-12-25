@@ -53,6 +53,11 @@ pub(crate) async fn run(mut cli: Cli, config: &ClientConfig) -> Result<()> {
         return Ok(());
     }
     let mut ctx = tenkai_sqlite::embedded_ctx(&database)?;
+    if matches!(cli.command, Command::Init) {
+        // A new spoke needs its environment before it can be promoted, and
+        // `init` deploys nothing.
+        ctx = ctx.with_spoke_fence(None);
+    }
     let fill_env = client_config::needs_env_resolution(&mut cli.command);
     if fill_env {
         let names = if config.default_environment.is_some() {

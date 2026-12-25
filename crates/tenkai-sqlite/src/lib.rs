@@ -94,13 +94,15 @@ pub(crate) use sqlite_store::immediate_transactions;
 /// Open a community embedded session on the SQLite file at `path`.
 pub fn embedded_ctx(path: impl AsRef<Path>) -> anyhow::Result<tenkai::client::Ctx> {
     let principal = std::env::var("TENKAI_PRINCIPAL").unwrap_or_else(|_| "tenkai".into());
+    let fence = tenkai::spoke_fence::SpokeFence::from_env(path.as_ref())?;
     let store = std::sync::Arc::new(SqliteStore::open_embedded(path, principal)?);
     let backup_store = std::sync::Arc::clone(&store);
     Ok(tenkai::client::Ctx::from_embedded(
         std::sync::Arc::clone(&store) as std::sync::Arc<dyn CatalogGraph>,
         std::sync::Arc::clone(&store) as std::sync::Arc<dyn OperationalStore>,
         move |destination: &Path| backup_store.backup(destination),
-    ))
+    )
+    .with_spoke_fence(fence))
 }
 
 /// Open a hub control-plane session; `TENKAI_POSTGRES_URL` is allowed.
