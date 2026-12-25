@@ -70,7 +70,7 @@ now.
 
 ```sh
 export TENKAI_MANAGEMENT_TOKEN='replace-from-secret-store'
-export TENKAI_RUNTIME_TOKENS='{"runtime-token":"prod"}'
+export TENKAI_RUNTIME_TOKENS='{"replace-from-secret-store":"prod"}'
 # Host-owned release signing roots; remote publish never trusts caller-supplied roots.
 export TENKAI_RELEASE_TRUST_ROOTS=/etc/tenkai/release-trust.toml
 # Once per database, and again after an upgrade; remote publish is refused until then.
