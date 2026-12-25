@@ -272,6 +272,21 @@ pub(super) fn ensure_runtime_progress_column(connection: &Connection) -> Result<
     Ok(())
 }
 
+/// The generation after `current` for work this store hands out (#1693).
+pub(crate) fn next_execution_generation(
+    tx: &Transaction<'_>,
+    current: Option<u64>,
+) -> rusqlite::Result<u64> {
+    let writer = tx.query_row(
+        "SELECT COALESCE(MAX(generation),0) FROM leases",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(tenkai::spoke_fence::next_execution_generation(
+        current, writer,
+    ))
+}
+
 pub(super) fn ensure_lease_takeover_table(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS lease_takeovers (

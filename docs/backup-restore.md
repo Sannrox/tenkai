@@ -112,7 +112,8 @@ After restore:
 
 A dark-site standby restores the same backups on the interval in the
 [spoke-standby profile](spoke-standby.md). That restore does not promote the
-standby; promotion is a separate signed operator action.
+standby; promotion is a separate signed operator action. Restoring over a
+promoted store also ends its promotion.
 
 ## Failure modes
 

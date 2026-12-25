@@ -2930,7 +2930,18 @@ impl RuntimeDeliveryOperations {
         let certified = caller.certificate.is_some() && self.runner_ca.is_some();
         // The policy lives in the application core; a host without one (a
         // custom port) holds no policy, and its work routes are unchanged.
-        let has_core = self.reconciler.application_ctx().is_some();
+        let core = self.reconciler.application_ctx();
+        // A spoke another copy superseded hands out, renews and settles no
+        // work (#1693). The runtime gets no detail: it names a server path.
+        if let Some(ctx) = &core
+            && let Err(refusal) = ctx.require_spoke_writer().await
+        {
+            eprintln!("refusing runtime work for {environment}: {refusal:#}");
+            return Err(RuntimeDeliveryError::Unavailable(
+                "this server is not the promoted copy of its spoke, or cannot tell".into(),
+            ));
+        }
+        let has_core = core.is_some();
         if !certified && has_core && self.attestation_policy(environment).await?.is_some() {
             let refusal = crate::runner_attestation::AttestationRefusal::ClientCertificateRequired;
             self.refuse_attestation(environment, Some(&identity.runner_id), &refusal)
@@ -5001,6 +5012,42 @@ health = "curl -f http://127.0.0.1:9/health"
                 .await,
             Err(RuntimeDeliveryError::Unavailable(_))
         ));
+    }
+
+    /// #1693: a server whose spoke store is not the promoted copy hands out
+    /// and renews no work, and does not tell the runtime which server path
+    /// it looked at.
+    #[tokio::test]
+    async fn an_unpromoted_spoke_refuses_claim_and_renewal() {
+        let (mut operations, port) = operations();
+        let fence = crate::spoke_fence::SpokeFence::new("/spoke-locks", "/spoke.db".as_ref());
+        operations.reconciler = Arc::new(Port {
+            store: operations.store.clone(),
+            calls: Mutex::new(Vec::new()),
+            ctx: Some(port.ctx.clone().unwrap().with_spoke_fence(Some(fence))),
+            plan: tokio::sync::OnceCell::new(),
+        });
+        let claim = operations
+            .claim_work(Some("runtime-secret"), Some("instance-a"), "prod")
+            .await;
+        let renewal = operations
+            .renew(
+                Some("runtime-secret"),
+                Some("instance-a"),
+                "prod",
+                &RuntimeHeartbeat {
+                    plan_id: "plan-1".into(),
+                    generation: 1,
+                },
+            )
+            .await;
+        for refused in [claim.map(|_| ()), renewal.map(|_| ())] {
+            let Err(RuntimeDeliveryError::Unavailable(message)) = refused else {
+                panic!("expected a refusal, got {refused:?}");
+            };
+            assert!(message.contains("not the promoted copy"), "{message}");
+            assert!(!message.contains("/spoke"), "{message}");
+        }
     }
 
     /// Only a runtime that names `workload_identity` is asked for an

@@ -177,6 +177,40 @@ fn runtime_plan_claims_are_durable_and_exclusive() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// #1693: a promoted store claims runtime work above every generation an
+/// earlier copy could issue, also for a plan claimed before the promotion.
+#[test]
+fn runtime_plan_claims_follow_the_promoted_generation() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .put_environment(&EnvironmentRecord {
+            id: "prod".into(),
+            revision: 0,
+            configuration_json: "{}".into(),
+        })
+        .unwrap();
+    let live = tenkai::now_millis() + 60_000;
+    let claim = |plan: &str, owner: &str| {
+        store
+            .claim_runtime_plan("prod", plan, owner, live)
+            .unwrap()
+            .unwrap()
+            .generation
+    };
+    assert_eq!(claim("plan-1", "runtime-a"), 1);
+    store
+        .connection()
+        .unwrap()
+        .execute("UPDATE runtime_claims SET expires_at = 1", [])
+        .unwrap();
+    let promoted = 2 << 32;
+    store
+        .takeover_expired_lease("prod", "spoke-b", promoted, live, "{}")
+        .unwrap();
+    assert_eq!(claim("plan-1", "runtime-b"), promoted + 1);
+    assert_eq!(claim("plan-2", "runtime-b"), promoted + 1);
+}
+
 #[test]
 fn runtime_progress_is_written_only_by_the_live_claim_holder() {
     let path = std::env::temp_dir().join(format!(

@@ -311,6 +311,14 @@ pub trait CatalogGraph: Send + Sync {
     }
 }
 
+impl Partition {
+    /// The generation after `current` for work this store hands out (#1693).
+    fn next_execution_generation(&self, current: Option<u64>) -> u64 {
+        let writer = self.apply_leases.values().map(|lease| lease.generation);
+        crate::spoke_fence::next_execution_generation(current, writer.max().unwrap_or(0))
+    }
+}
+
 /// In-memory catalog and operational store for unit tests and tenant-mode
 /// hosts without Postgres. One value implements both [`CatalogGraph`] and
 /// [`super::OperationalStore`] so community tests share catalog outbox and
@@ -759,10 +767,7 @@ impl CatalogGraph for MemoryCatalogGraph {
             return Err(StoreError::already_exists("lease", format!("{namespace}/{key}")).into());
         }
         let generation = partition
-            .leases
-            .get(&lease_key)
-            .map(|lease| lease.generation.saturating_add(1))
-            .unwrap_or(1);
+            .next_execution_generation(partition.leases.get(&lease_key).map(|l| l.generation));
         let lease = Lease {
             namespace: namespace.into(),
             key: key.into(),
@@ -914,7 +919,7 @@ impl CatalogGraph for MemoryCatalogGraph {
         let lease = Lease {
             namespace: namespace.into(),
             key: key.into(),
-            generation: current.generation.saturating_add(1),
+            generation: partition.next_execution_generation(Some(current.generation)),
             fencing_token: uuid::Uuid::new_v4().to_string(),
             owner: owner.into(),
             status: "active".into(),

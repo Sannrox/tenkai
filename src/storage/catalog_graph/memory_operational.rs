@@ -84,6 +84,8 @@ impl MemoryCatalogGraph {
         } else {
             write_placeholder(destination)?;
         }
+        crate::spoke_standby::forget_promotion(destination)
+            .map_err(|error| StoreError::AdapterUnavailable(format!("{error:#}")))?;
         let source_store = Self::open(source)?;
         let destination_store = Self::open(destination)?;
         *destination_store.store_lock()? = source_store.store_lock()?.clone();
@@ -1423,8 +1425,11 @@ impl OperationalStore for MemoryCatalogGraph {
                 Some(current) if current.expires_at > now => return Ok(None),
                 // SQLite's ON CONFLICT update leaves progress_json; a later
                 // claim must still see the boot resume point (ADR 0051 §3).
-                Some(current) => (current.generation.saturating_add(1), current.progress_json),
-                None => (1, None),
+                Some(current) => (
+                    partition.next_execution_generation(Some(current.generation)),
+                    current.progress_json,
+                ),
+                None => (partition.next_execution_generation(None), None),
             };
             let claim = RuntimeClaim {
                 plan_id: plan_id.into(),

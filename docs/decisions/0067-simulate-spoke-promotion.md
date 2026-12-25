@@ -116,7 +116,13 @@ race if it copied that check.
   covers the code under many schedules, and the drills cover real processes and
   the real database.
 - The simulation adds about 6 s to `cargo test`, plus its compile time.
-- Until #1693 lands, nothing is built and nothing changes at runtime.
+- #1693 landed the fence without the simulation (2026-12-25). Its tests drive
+  the real apply path through a promotion, but on fixed schedules. The
+  simulation is still open work.
+- Decision 6 was not taken up in full. The fence is read right before the
+  effect, not in the same step.
+  [ADR 0066](0066-model-spoke-standby-promotion.md) names the window that
+  leaves.
 
 ## Alternatives considered
 

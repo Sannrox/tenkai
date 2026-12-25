@@ -6,8 +6,9 @@
 //! backups (#672); promotion takes over the restored lease, so the new writer
 //! runs at the next generation. Applied steps are operational-store receipts
 //! stamped with that generation: the store refuses a stale one, and a receipt
-//! restored from the backup is not executed again. Site runtimes refuse an
-//! older generation, so a demoted spoke that returns cannot act. Promotion is
+//! restored from the backup is not executed again. Real applies run at that
+//! generation's epoch, and [`crate::spoke_fence`] refuses them on every copy
+//! but the one promoted last. Promotion is
 //! a signed operator action by default. Automatic promotion is refused for two members without a
 //! witness vote or an exclusive lock (agent-kit ADR 0001). Deployed workloads
 //! keep the last good release while the spoke is down; new plans, applies and
@@ -16,17 +17,22 @@
 #![deny(clippy::disallowed_methods)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::VerifyingKey;
-use fencing_lease::{Fence, FencingToken, refuse_older, require_auto_promote};
+use fencing_lease::require_auto_promote;
 use serde::{Deserialize, Serialize};
 
+use crate::apply::{
+    claim_environment, is_execution_fence_lost, refresh_environment_lease, release_environment,
+};
+use crate::client::Ctx;
 use crate::clock::Clock;
+use crate::spoke_fence::{EPOCH_SHIFT, LEASE_NAME, SpokeFence, SpokeRefusal};
 use crate::storage::{
     CopyStoreFile, EnvironmentRecord, LeaseRecord, OperationalStore, PlanRecord, PlanStatus,
     ReceiptRecord, StoreBackup,
@@ -126,6 +132,7 @@ impl SpokeStandbyProfile {
                 "the SQLite file on that node",
                 "the backup set",
                 "the promotion signing key",
+                "the shared lock directory",
             ]
         }
     }
@@ -163,8 +170,6 @@ pub struct SpokeNode {
     files: Arc<dyn StoreBackup>,
     ttl: Duration,
     role: WriterFence,
-    /// Site runtimes share one fence so a promoted generation fences the old.
-    runtime: Arc<Mutex<Fence>>,
 }
 
 impl SpokeNode {
@@ -174,7 +179,6 @@ impl SpokeNode {
         store: Arc<dyn OperationalStore>,
         files: Arc<dyn StoreBackup>,
         ttl: Duration,
-        runtime: Arc<Mutex<Fence>>,
         clock: Clock,
     ) -> Result<Self> {
         if holder.trim().is_empty() || environment.trim().is_empty() {
@@ -187,7 +191,6 @@ impl SpokeNode {
             files,
             ttl,
             role: WriterFence::new(clock),
-            runtime,
         })
     }
 
@@ -225,7 +228,7 @@ impl SpokeNode {
         let lease = self
             .store
             .acquire_lease(&self.environment, &self.holder, self.expires_at())?;
-        self.lead(&lease, requested)
+        Ok(self.lead(&lease, requested))
     }
 
     fn expires_at(&self) -> i64 {
@@ -233,15 +236,8 @@ impl SpokeNode {
         self.clock().now_millis().saturating_add(ttl_ms)
     }
 
-    /// Admit the lease generation to the runtime fence and act as writer
-    /// until the lease would lapse.
-    fn lead(&mut self, lease: &LeaseRecord, requested: Instant) -> Result<u64> {
-        {
-            let mut fence = self.runtime.lock().unwrap_or_else(|err| err.into_inner());
-            fence
-                .admit(FencingToken::from_raw(lease.generation))
-                .map_err(|err| anyhow::anyhow!("{err}"))?;
-        }
+    /// Act as writer until the lease would lapse.
+    fn lead(&mut self, lease: &LeaseRecord, requested: Instant) -> u64 {
         self.role.set_until(
             WriterRole::Leader {
                 holder: self.holder.clone(),
@@ -249,7 +245,7 @@ impl SpokeNode {
             },
             requested + self.ttl,
         );
-        Ok(lease.generation)
+        lease.generation
     }
 
     /// Signed operator promotion on a restored store: sign, then take over
@@ -308,7 +304,7 @@ impl SpokeNode {
             self.expires_at(),
             &serde_json::to_string(&evidence.evidence)?,
         )?;
-        self.lead(&lease, requested)?;
+        self.lead(&lease, requested);
         Ok(())
     }
 
@@ -318,7 +314,6 @@ impl SpokeNode {
         let WriterRole::Leader { generation, .. } = self.role.role() else {
             return Ok(ApplyOutcome::Paused);
         };
-        self.admit_runtime(generation)?;
         let receipt = ReceiptRecord {
             id: step.receipt_id.into(),
             environment_id: self.environment.clone(),
@@ -365,13 +360,6 @@ impl SpokeNode {
     /// Kill this process: drop the role without releasing the store lease.
     pub fn kill(&mut self) {
         self.role.set(WriterRole::Standby);
-    }
-
-    /// A returning process presenting its old generation to site runtimes.
-    pub fn admit_runtime(&self, generation: u64) -> Result<()> {
-        let fence = self.runtime.lock().unwrap_or_else(|err| err.into_inner());
-        refuse_older(FencingToken::from_raw(generation), fence.highest())
-            .map_err(|err| anyhow::anyhow!("{err}"))
     }
 }
 
@@ -682,24 +670,36 @@ impl Drop for DrillDir {
 
 /// Two-node drill with egress blocked: kill the writer, restore its shipped
 /// backup on the standby, promote it, prove no duplicate apply, and refuse
-/// the old generation when it returns.
-pub fn drill(
+/// the old writer when it returns. Both spokes hold the environment lease a
+/// real apply holds, behind the same spoke fence.
+pub async fn drill(
     profile: &SpokeStandbyProfile,
     seed_path: &Path,
     open: impl Fn(&Path) -> Result<OpenPorts>,
+    open_ctx: impl Fn(&Path) -> Result<Ctx>,
     restore: CopyStoreFile,
     clock: &Clock,
 ) -> Result<SignedDrill> {
-    drill_after(profile, seed_path, Duration::ZERO, &open, restore, clock)
+    drill_after(
+        profile,
+        seed_path,
+        Duration::ZERO,
+        &open,
+        &open_ctx,
+        restore,
+        clock,
+    )
+    .await
 }
 
 /// The drill, waiting `before_first_apply` between acquiring and the first
 /// apply so a test can stand in for a loaded machine.
-fn drill_after(
+async fn drill_after(
     profile: &SpokeStandbyProfile,
     seed_path: &Path,
     before_first_apply: Duration,
     open: &dyn Fn(&Path) -> Result<OpenPorts>,
+    open_ctx: &dyn Fn(&Path) -> Result<Ctx>,
     restore: CopyStoreFile,
     clock: &Clock,
 ) -> Result<SignedDrill> {
@@ -711,33 +711,58 @@ fn drill_after(
         bail!("the two-node drill promotes through a signed operator action");
     }
     let dir = DrillDir::create()?;
-    let runtime = Arc::new(Mutex::new(Fence::empty()));
-    let (writer_store, writer_files) = drill_store(&dir.0.join("spoke-a.db"), open)?;
+    let lease_dir = dir.0.join("spoke-locks");
+    let promote = |holder: &str, store: &Path| {
+        promote_on_disk(
+            profile,
+            holder,
+            DRILL_ENVIRONMENT,
+            store,
+            &lease_dir,
+            seed_path,
+            open,
+            clock,
+        )
+    };
+    let fenced_ctx = |store: &Path| -> Result<Ctx> {
+        Ok(open_ctx(store)?.with_spoke_fence(Some(SpokeFence::new(&lease_dir, store))))
+    };
+
+    let first = dir.0.join("spoke-a.db");
+    let (writer_store, writer_files) = drill_store(&first, open)?;
     let mut writer = SpokeNode::new(
         "spoke-a",
         DRILL_ENVIRONMENT,
         writer_store,
         writer_files,
         LEASE_TTL,
-        Arc::clone(&runtime),
         clock.clone(),
     )?;
-    writer.acquire()?;
+    let written = promote("spoke-a", &first)?.statement.generation;
+    if writer.acquire()? != written {
+        bail!("the promoted writer must lead at its promotion's generation");
+    }
     clock.sleep(before_first_apply);
     match writer.apply(&drill_step("apply-1", "edge@1.0.0"))? {
-        ApplyOutcome::Applied { generation: 1 } => {}
-        other => bail!("expected first apply at generation 1, got {other:?}"),
+        ApplyOutcome::Applied { generation } if generation == written => {}
+        other => bail!("expected first apply at generation {written}, got {other:?}"),
     }
     writer.plan_or_rollback()?;
+    let mut writer_ctx = fenced_ctx(&first)?;
+    let applied = claim_environment(&mut writer_ctx, DRILL_ENVIRONMENT, "spoke-a").await?;
+    release_environment(&mut writer_ctx, &applied).await?;
     // Renew the still-live lease (same holder, same generation) to the short
     // drill lifetime; every wait below is timed from this renewal.
     writer.ttl = DRILL_LEASE_TTL;
     let renewed = clock.instant();
-    if writer.acquire()? != 1 {
-        bail!("renewing the writer's lease must keep generation 1");
+    if writer.acquire()? != written {
+        bail!("renewing the writer's lease must keep generation {written}");
     }
     let backup = dir.0.join("shipped.db");
     writer.backup_store(&backup)?;
+    // An apply the shipped backup knows nothing about, still running when the
+    // writer is lost.
+    let interrupted = claim_environment(&mut writer_ctx, DRILL_ENVIRONMENT, "spoke-a").await?;
 
     // Egress blocked: neither spoke can reach the hub. Workloads hold.
     writer.kill();
@@ -761,40 +786,64 @@ fn drill_after(
         standby_store,
         standby_files,
         LEASE_TTL,
-        Arc::clone(&runtime),
         clock.clone(),
     )?;
+    let mut standby_ctx = fenced_ctx(&restored)?;
+    if !refused_by_fence(&claim_environment(&mut standby_ctx, DRILL_ENVIRONMENT, "spoke-b").await) {
+        bail!("a restored copy must not apply before it is promoted");
+    }
     if clock.since(renewed) + DRILL_LIVE_MARGIN < DRILL_LEASE_TTL
         && standby.prepare_promotion(seed_path, 0).is_ok()
     {
         bail!("promotion must wait for the old writer's lease to lapse");
     }
     clock.sleep(DRILL_LEASE_TTL.saturating_sub(clock.since(renewed)) + Duration::from_millis(20));
-    let promotion = standby.promote(seed_path, 0)?;
+    let promotion = promote("spoke-b", &restored)?.statement;
     let interruption_window_ms =
         u64::try_from(clock.since(killed_at).as_millis()).unwrap_or(u64::MAX);
-    if promotion.statement.fenced_generation != 1 || promotion.statement.generation != 2 {
+    if promotion.fenced_generation != written
+        || promotion.generation >> EPOCH_SHIFT <= written >> EPOCH_SHIFT
+    {
         bail!(
-            "promotion must fence generation 1 and issue 2, got {} -> {}",
-            promotion.statement.fenced_generation,
-            promotion.statement.generation
+            "promotion must fence generation {written} in a later epoch, got {} -> {}",
+            promotion.fenced_generation,
+            promotion.generation
         );
     }
+    standby.acquire()?;
     match standby.apply(&drill_step("apply-1", "edge@1.0.0"))? {
-        ApplyOutcome::AlreadyApplied { generation: 1 } => {}
+        ApplyOutcome::AlreadyApplied { generation } if generation == written => {}
         other => bail!("restored receipt must not re-execute apply-1, got {other:?}"),
     }
     match standby.apply(&drill_step("apply-2", "edge@1.1.0"))? {
-        ApplyOutcome::Applied { generation: 2 } => {}
-        other => bail!("standby apply-2 should run at generation 2, got {other:?}"),
+        ApplyOutcome::Applied { generation } if generation == promotion.generation => {}
+        other => bail!(
+            "standby apply-2 should run at generation {}, got {other:?}",
+            promotion.generation
+        ),
+    }
+    let resumed = claim_environment(&mut standby_ctx, DRILL_ENVIRONMENT, "spoke-b").await?;
+    if resumed.generation <= interrupted.generation {
+        bail!(
+            "the promoted spoke must apply above generation {}, got {}",
+            interrupted.generation,
+            resumed.generation
+        );
     }
 
-    // The old spoke returns and presents generation 1.
-    let old_spoke_refused = writer.admit_runtime(1).is_err();
+    // The old spoke returns, goes on with its interrupted apply, and then
+    // starts a new one.
+    let old_apply_stopped = refresh_environment_lease(&mut writer_ctx, &interrupted)
+        .await
+        .is_err_and(|error| is_execution_fence_lost(&error));
+    let old_spoke_refused = old_apply_stopped
+        && refused_by_fence(
+            &claim_environment(&mut writer_ctx, DRILL_ENVIRONMENT, "spoke-a").await,
+        );
     if !old_spoke_refused {
-        bail!("runtimes must refuse the old spoke generation after promotion");
+        bail!("the old spoke must not apply after the promotion");
     }
-    writer.admit_runtime(2)?;
+    refresh_environment_lease(&mut standby_ctx, &resumed).await?;
 
     let statement = DrillStatement {
         members: profile.members,
@@ -804,8 +853,8 @@ fn drill_after(
         passed: old_spoke_refused && workloads_held,
         killed: writer.holder().to_string(),
         promoted: standby.holder().to_string(),
-        fenced_generation: promotion.statement.fenced_generation,
-        generation: promotion.statement.generation,
+        fenced_generation: promotion.fenced_generation,
+        generation: promotion.generation,
         interruption_window_ms,
         acknowledged_loss_bound_ms: profile.acknowledged_loss_bound_ms(),
         remaining_spofs: profile
@@ -823,9 +872,12 @@ fn drill_after(
     sign_drill(statement, seed_path)
 }
 
-/// Promotion generations are `epoch << EPOCH_SHIFT` or above: the high bits are the shared lock's fencing token, the low bits
-/// count plain takeovers on one restored copy within that epoch.
-const EPOCH_SHIFT: u32 = 32;
+/// Whether `claim` failed because another copy is, or may be, the writer.
+fn refused_by_fence<T>(claim: &Result<T>) -> bool {
+    claim
+        .as_ref()
+        .is_err_and(|error| error.is::<SpokeRefusal>())
+}
 
 /// Claim the shared spoke lock and return the generation floor it grants.
 /// Every invocation is its own holder, so a live claim by anyone refuses
@@ -843,7 +895,7 @@ fn claim_promotion_generation(
     let claimant = format!("{holder}:{}:{}", std::process::id(), uuid::Uuid::new_v4());
     let lease = locks
         .acquire(
-            &fencing_lease::LeaseName::new("spoke").map_err(|err| anyhow::anyhow!("{err}"))?,
+            &fencing_lease::LeaseName::new(LEASE_NAME).map_err(|err| anyhow::anyhow!("{err}"))?,
             &fencing_lease::HolderId::new(claimant).map_err(|err| anyhow::anyhow!("{err}"))?,
             LEASE_TTL,
             u64::try_from(clock.now_millis()).unwrap_or_default(),
@@ -876,10 +928,39 @@ fn claim_promotion_generation(
 
 /// `<store>.promotion.json`, appended to the full file name so the evidence
 /// can never alias the store itself.
-fn promotion_path(store_path: &Path) -> std::path::PathBuf {
+pub(crate) fn promotion_path(store_path: &Path) -> std::path::PathBuf {
     let mut path = store_path.as_os_str().to_owned();
     path.push(".promotion.json");
     path.into()
+}
+
+/// Forget that the store at `store_path` was promoted. A restore calls this
+/// before it replaces the store, so an older copy never counts as promoted.
+pub fn forget_promotion(store_path: &Path) -> Result<()> {
+    let path = promotion_path(store_path);
+    match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The generation in the promotion statement at `path`, either schema, or
+/// `None` when there is no file. The signature is not checked: whoever can
+/// write this file can write the store beside it.
+pub(crate) fn written_promotion(path: &Path) -> Result<Option<u64>> {
+    let Some(evidence) = crate::atomic_state::read_json_optional::<serde_json::Value>(path)? else {
+        return Ok(None);
+    };
+    let statement = match &evidence["statement"] {
+        serde_json::Value::String(signed) => serde_json::from_slice(&STANDARD.decode(signed)?)?,
+        legacy => legacy.clone(),
+    };
+    statement["generation"]
+        .as_u64()
+        .map(Some)
+        .with_context(|| format!("{} names no promotion generation", path.display()))
 }
 
 /// A held claim on the shared spoke lock.
@@ -942,7 +1023,8 @@ fn stored_environment_id(store: &dyn OperationalStore, environment: &str) -> Res
 /// it, so the lock in `lock_dir` (outside the backup; the same directory for
 /// every member, or generations can repeat) serializes promotions and issues
 /// each one's epoch. Its fencing token keeps the generation rising across
-/// restores and copies, so site runtimes refuse every earlier writer.
+/// restores and copies, so every earlier writer can be told apart and refused
+/// ([`crate::spoke_fence`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "one caller names every input once; a request struct would only repeat them"
@@ -964,36 +1046,29 @@ pub fn promote_on_disk(
         store_path.display()
     );
     let (store, files) = open(store_path)?;
-    let runtime = Arc::new(Mutex::new(Fence::empty()));
     let environment = stored_environment_id(&*store, environment)?;
-    let mut node = SpokeNode::new(
-        holder,
-        &environment,
-        store,
-        files,
-        LEASE_TTL,
-        runtime,
-        clock.clone(),
-    )?;
-    // Refuse an unknown environment or a live lease before claiming, so a
-    // refused attempt does not spend an epoch. A rerun after a crash is
+    let mut node = SpokeNode::new(holder, &environment, store, files, LEASE_TTL, clock.clone())?;
+    // Refuse an unknown environment, a live lease or a missing key before
+    // claiming: a spent epoch stops the spoke that is the writer now. A rerun after a crash is
     // refused the same way until the lease lapses, then promotes afresh at a
     // later epoch.
+    crate::signer::open_key("the spoke promotion key", seed_path)?;
     let recorded = node.lapsed_generation()?;
     let (mut claim, min_generation) =
         claim_promotion_generation(lock_dir, holder, recorded, clock)?;
     let evidence = node.prepare_promotion(seed_path, min_generation)?;
     // A stalled promotion must not commit, or report success, once a later
-    // epoch may have promoted another copy. Runtimes fence it either way:
-    // the later epoch's generation is higher.
+    // epoch may have promoted another copy. The spoke fence refuses its
+    // applies either way: the folder's epoch is higher.
     claim.confirm()?;
     node.commit_promotion(&evidence)?;
     claim.confirm()?;
-    // The claim only orders promotions; site runtimes are the fence. Free it
-    // so a rollback can promote again at the next epoch.
+    // The claim only orders promotions; its spent token is the fence. Free
+    // it so a rollback can promote again at the next epoch.
     claim.release();
-    // The store holds the signed statement with the takeover; this file is
-    // a convenience copy.
+    // The store holds the signed statement with the takeover. This copy stays
+    // out of backups, so the spoke fence knows a promoted store from a
+    // restored one by it.
     write_evidence_verified(&promotion_path(store_path), &evidence.evidence)?;
     Ok(evidence)
 }
@@ -1058,9 +1133,18 @@ mod tests {
         }
     }
 
-    fn node(holder: &str, path: &Path, runtime: Arc<Mutex<Fence>>, clock: &Clock) -> SpokeNode {
+    /// An application context on the store `open_memory` opens at `path`.
+    fn memory_ctx(clock: &Clock) -> impl Fn(&Path) -> Result<Ctx> + use<> {
+        let clock = clock.clone();
+        move |path| {
+            let store = Arc::new(MemoryCatalogGraph::open(path)?.with_clock(clock.clone()));
+            Ok(Ctx::from_embedded(store.clone(), store, |_| Ok(())))
+        }
+    }
+
+    fn node(holder: &str, path: &Path, clock: &Clock) -> SpokeNode {
         let (store, files) = drill_store(path, &open_memory(clock)).unwrap();
-        SpokeNode::new(holder, "site", store, files, TTL, runtime, clock.clone()).unwrap()
+        SpokeNode::new(holder, "site", store, files, TTL, clock.clone()).unwrap()
     }
 
     fn tmp_root(name: &str) -> PathBuf {
@@ -1125,8 +1209,8 @@ mod tests {
         .unwrap();
     }
 
-    #[test]
-    fn two_node_drill_promotes_fences_and_holds_workloads() {
+    #[tokio::test]
+    async fn two_node_drill_promotes_fences_and_holds_workloads() {
         let root = tmp_root("drill");
         let clock = clock();
         let seed = write_seed(&root);
@@ -1134,9 +1218,11 @@ mod tests {
             &profile(),
             &seed,
             open_memory(&clock),
+            memory_ctx(&clock),
             MemoryCatalogGraph::copy_store_file,
             &clock,
         )
+        .await
         .unwrap();
         assert_eq!(
             verify_evidence::<DrillStatement>(
@@ -1150,8 +1236,8 @@ mod tests {
         assert!(s.passed);
         assert_eq!(s.killed, "spoke-a");
         assert_eq!(s.promoted, "spoke-b");
-        assert_eq!(s.fenced_generation, 1);
-        assert_eq!(s.generation, 2);
+        assert_eq!(s.fenced_generation, 1 << EPOCH_SHIFT);
+        assert_eq!(s.generation, 2 << EPOCH_SHIFT);
         assert!(!s.duplicate_apply);
         assert!(s.old_spoke_refused);
         assert!(s.workloads_held);
@@ -1169,8 +1255,8 @@ mod tests {
 
     /// A first apply slower than the drill's short lease still runs as the
     /// writer, and the takeover still waits out the renewed lease.
-    #[test]
-    fn a_slow_first_apply_does_not_lapse_the_drill_writer() {
+    #[tokio::test]
+    async fn a_slow_first_apply_does_not_lapse_the_drill_writer() {
         let root = tmp_root("drill-slow");
         let clock = clock();
         let seed = write_seed(&root);
@@ -1179,12 +1265,12 @@ mod tests {
             &seed,
             DRILL_LEASE_TTL + Duration::from_millis(100),
             &open_memory(&clock),
+            &memory_ctx(&clock),
             MemoryCatalogGraph::copy_store_file,
             &clock,
         )
+        .await
         .unwrap();
-        assert_eq!(evidence.statement.fenced_generation, 1);
-        assert_eq!(evidence.statement.generation, 2);
         assert!(evidence.statement.passed);
     }
 
@@ -1224,11 +1310,10 @@ promotion = "manual"
     fn a_demoted_spoke_cannot_record_a_receipt_after_takeover() {
         let root = tmp_root("takeover");
         let path = root.join("spoke.db");
-        let runtime = Arc::new(Mutex::new(Fence::empty()));
         let clock = clock();
-        let mut a = node("a", &path, Arc::clone(&runtime), &clock);
+        let mut a = node("a", &path, &clock);
         let (store, files) = open_memory(&clock)(&path).unwrap();
-        let mut b = SpokeNode::new("b", "site", store, files, TTL, runtime, clock.clone()).unwrap();
+        let mut b = SpokeNode::new("b", "site", store, files, TTL, clock.clone()).unwrap();
         a.acquire().unwrap();
         clock.advance(TTL - Duration::from_millis(1));
         assert!(b.acquire().is_err(), "a live lease is not taken over");
@@ -1252,15 +1337,13 @@ promotion = "manual"
             },
         );
         assert!(stale.is_err(), "{stale:?}");
-        assert!(a.admit_runtime(1).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_reused_receipt_id_for_another_step_is_a_conflict() {
         let root = tmp_root("receipt-id");
-        let runtime = Arc::new(Mutex::new(Fence::empty()));
-        let mut a = node("a", &root.join("spoke.db"), runtime, &clock());
+        let mut a = node("a", &root.join("spoke.db"), &clock());
         a.acquire().unwrap();
         a.apply(&drill_step("apply-1", "edge@1.0.0")).unwrap();
         assert!(a.apply(&drill_step("apply-1", "edge@9.9.9")).is_err());
@@ -1272,9 +1355,8 @@ promotion = "manual"
         let root = tmp_root("own-lease");
         let seed = write_seed(&root);
         let store = root.join("spoke.db");
-        let runtime = Arc::new(Mutex::new(Fence::empty()));
         let clock = clock();
-        let mut a = node("a", &store, runtime, &clock);
+        let mut a = node("a", &store, &clock);
         a.acquire().unwrap();
         clock.advance(TTL - Duration::from_millis(1));
         assert!(a.promote(&seed, 0).is_err(), "renewal is not a promotion");
@@ -1307,12 +1389,7 @@ promotion = "manual"
         let clock = clock();
         let seed = write_seed(&root);
         let restored = root.join("spoke-b.db");
-        let mut node = node(
-            "spoke-b",
-            &restored,
-            Arc::new(Mutex::new(Fence::empty())),
-            &clock,
-        );
+        let mut node = node("spoke-b", &restored, &clock);
         // Crash after the takeover committed, before the file was written.
         let evidence = node.prepare_promotion(&seed, 0).unwrap();
         node.commit_promotion(&evidence).unwrap();
@@ -1349,12 +1426,7 @@ promotion = "manual"
         let clock = clock();
         let seed = write_seed(&root);
         let restored = root.join("spoke-b.db");
-        let mut node = node(
-            "spoke-b",
-            &restored,
-            Arc::new(Mutex::new(Fence::empty())),
-            &clock,
-        );
+        let mut node = node("spoke-b", &restored, &clock);
         node.promote(&seed, 0).unwrap();
         clock.advance(TTL);
         let again = promote_on_disk(
@@ -1384,8 +1456,8 @@ promotion = "manual"
         assert_ne!(promotion_path(store), store);
     }
 
-    #[test]
-    fn a_later_copy_promotion_outranks_the_first_so_runtimes_fence_it() {
+    #[tokio::test]
+    async fn a_later_copy_promotion_fences_the_first() {
         let root = tmp_root("exclusive");
         let clock = clock();
         let seed = write_seed(&root);
@@ -1422,16 +1494,26 @@ promotion = "manual"
         )
         .unwrap();
         assert!(second.statement.generation > first.statement.generation);
-        let mut runtime = Fence::empty();
-        runtime
-            .admit(FencingToken::from_raw(second.statement.generation))
-            .unwrap();
+        let writes = async |store: &Path| {
+            let ports = open_memory(&clock)(store).unwrap();
+            SpokeFence::new(&locks, store)
+                .require_writer(&*ports.0)
+                .await
+        };
+        writes(&c).await.unwrap();
+        let refusal = writes(&b).await.unwrap_err().to_string();
         assert!(
-            runtime
-                .admit(FencingToken::from_raw(first.statement.generation))
-                .is_err(),
-            "the runtime refuses the earlier copy"
+            refusal.contains("promoted at generation 4294967296"),
+            "{refusal}"
         );
+        // A backup of the promoted store, restored over it, is not promoted.
+        MemoryCatalogGraph::open(&c)
+            .unwrap()
+            .backup(&backup)
+            .unwrap();
+        MemoryCatalogGraph::restore(&backup, &c).unwrap();
+        let refusal = writes(&c).await.unwrap_err().to_string();
+        assert!(refusal.contains("never promoted"), "{refusal}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1441,8 +1523,7 @@ promotion = "manual"
         let clock = clock();
         let seed = write_seed(&root);
         let live = root.join("spoke-a.db");
-        let runtime = Arc::new(Mutex::new(Fence::empty()));
-        let mut writer = node("spoke-a", &live, runtime, &clock);
+        let mut writer = node("spoke-a", &live, &clock);
         writer.acquire().unwrap();
         writer.apply(&drill_step("apply-1", "edge@1.0.0")).unwrap();
         let backup = root.join("shipped.db");

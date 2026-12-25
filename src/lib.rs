@@ -320,6 +320,7 @@ pub mod smtp_digest;
 pub mod software_compatibility;
 pub mod software_executor;
 pub mod spec_drift;
+pub mod spoke_fence;
 pub mod spoke_standby;
 pub mod staged_artifact;
 pub mod storage;

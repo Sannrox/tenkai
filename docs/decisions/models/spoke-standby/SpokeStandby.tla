@@ -16,6 +16,11 @@
 (*    seen a later generation. The store takes the receipt only under the  *)
 (*    live lease.                                                          *)
 (*                                                                         *)
+(* Real applies have no fence at the runtime. Right before the effect they *)
+(* renew the lease, and src/spoke_fence.rs reads the shared lock folder.   *)
+(* FolderCheck guards Begin with both. Stall lets the effect come later;   *)
+(* without it the check holds at the effect too.                           *)
+(*                                                                         *)
 (* There is no clock: any live lease, lock claim or role may lapse at any  *)
 (* step, and any writer may stall between any two steps. That allows every *)
 (* clock and pause, and more.                                              *)
@@ -34,6 +39,8 @@ CONSTANTS
                         \* FALSE: each copy has its own, as with a witness only
     EpochFloor,         \* TRUE: a promotion starts at its lock token's epoch
     RuntimeFence,       \* TRUE: the runtime refuses an older generation
+    FolderCheck,        \* TRUE: an apply needs a live lease from the lock's last epoch
+    Stall,              \* TRUE: a writer may stall between that check and its effect
     ReceiptCheck,       \* TRUE: a step with a receipt in the store is skipped
     PromoteBeforeWrite  \* TRUE: a restored copy is written only once promoted
 
@@ -201,9 +208,16 @@ Commit(w) ==
 -----------------------------------------------------------------------------
 (* Applying.                                                               *)
 
+\* The lease renewal and the folder read of src/spoke_fence.rs.
+Checked(w, g) ==
+    LET c == w[1] IN
+    /\ lease[c] = [owner |-> w[2], gen |-> g, live |-> TRUE]
+    /\ g \div Shift = lock[Dir(c)].token
+
 Begin(w, s) ==
     /\ role[w] # 0
     /\ work[w] = Idle
+    /\ FolderCheck => Checked(w, role[w])
     /\ ReceiptCheck => s \notin receipts[w[1]]
     /\ work' = [work EXCEPT ![w] = [phase |-> "begun", step |-> s, gen |-> role[w]]]
     /\ UNCHANGED <<copies, lease, receipts, promoted, backup, lock, claim, role,
@@ -214,6 +228,7 @@ Effect(w) ==
         s == work[w].step
     IN
     /\ work[w].phase = "begun"
+    /\ (FolderCheck /\ ~Stall) => Checked(w, g)
     /\ IF RuntimeFence /\ g < highest
        THEN /\ work' = [work EXCEPT ![w] = Idle]
             /\ UNCHANGED <<highest, history>>

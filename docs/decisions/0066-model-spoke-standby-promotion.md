@@ -104,10 +104,35 @@ not run. The bug is
    `grant_lease` changes how a lease is taken, promoted or checked, and as part
    of #1693.
 
+## Amendment: the fence as built (2026-12-25, #1693)
+
+- Execution generations, for environment leases and pull runtime claims, start
+  at the epoch the store was promoted in.
+- With `TENKAI_SPOKE_LEASE_DIR` set, a spoke reads the shared lock directory
+  before every environment lease grant and renewal, and before it serves a pull
+  runtime. It refuses unless its store was promoted where it lies and no later
+  promotion exists. An unreadable directory refuses as well.
+- The drill holds that lease and answers to that fence. Its in-memory runtime
+  fence is gone.
+
+The check is a step before the effect, not part of it. The model shows what
+that costs:
+
+- Without a stall between the two, all three properties hold
+  (`AsBuiltNoStall.cfg`).
+- With one, `OneWriterPerGeneration` still holds (`AsBuilt.cfg`). The other two
+  do not (`AsBuiltStall.cfg`): the stalled writer can run its command after a
+  later writer has run and recorded the same step. This needs no second copy.
+  Two holders of one store can do it as well.
+
+Closing the window needs the target itself to remember the highest generation.
+The maintainer rejected that. Commands carry their generation, so a target can
+still refuse an older one.
+
 ## Consequences
 
-- Until #1693 lands, an operator must keep the old spoke stopped after a
-  promotion. [spoke-standby.md](../spoke-standby.md) says so.
+- An operator who does not set `TENKAI_SPOKE_LEASE_DIR` must keep the old spoke
+  stopped after a promotion. [spoke-standby.md](../spoke-standby.md) says so.
 - Wave and topology leases remain unmodeled. They are the next candidate.
 
 ## Alternatives considered

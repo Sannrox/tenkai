@@ -83,8 +83,10 @@ impl SqliteStore {
                 }));
             }
             Some((_, _, _, stored_expiry, _)) if stored_expiry > now => return Ok(None),
-            Some((_, _, generation, _, _)) => generation.saturating_add(1),
-            None => 1,
+            Some((_, _, generation, _, _)) => {
+                crate::plans::next_execution_generation(&tx, Some(generation))?
+            }
+            None => crate::plans::next_execution_generation(&tx, None)?,
         };
         tx.execute(
             "INSERT INTO runtime_claims(plan_id,environment_id,owner,generation,expires_at)

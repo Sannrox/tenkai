@@ -35,6 +35,7 @@ impl SqliteStore {
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
             .context("checking backup integrity")?;
         anyhow::ensure!(check == "ok", "backup integrity check failed: {check}");
+        tenkai::spoke_standby::forget_promotion(destination)?;
         source_connection
             .backup(DatabaseName::Main, destination, None)
             .with_context(|| {

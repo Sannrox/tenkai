@@ -610,6 +610,12 @@ async fn main() -> Result<()> {
     require_hub_tenant_mode(cli.tenant_mode)
         .context("hub host refuses to start as the community SQLite host")?;
     refuse_removed_exports(&cli)?;
+    // Ignoring it would leave a spoke unfenced that its operator thinks is.
+    anyhow::ensure!(
+        !cli.tenant_mode || std::env::var_os(tenkai::spoke_fence::LEASE_DIR_ENV).is_none(),
+        "{} fences copies of a SQLite spoke; tenant-mode hubs fence their writes in PostgreSQL",
+        tenkai::spoke_fence::LEASE_DIR_ENV
+    );
     if let Some(path) = &cli.deploy_profile {
         tenkai::signer::bind_deploy_profile(tenkai::key_provider::DeployProfile::load(path)?)?;
     }
