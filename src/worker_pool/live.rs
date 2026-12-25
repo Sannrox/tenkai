@@ -206,6 +206,8 @@ pub fn admit_live_pool(
     port.bind_fence(&scope)?;
     let live = port.observe(&scope)?;
     let snapshots = authorize_observations(spec, &live, expected_generation, now_ms)?;
+    // A pool that lost a worker gets that one back: the others may be busy.
+    let restart = restart && !lacks_worker(spec, &snapshots);
     let decision = reconcile(
         spec,
         &snapshots,
@@ -295,6 +297,37 @@ pub fn admit_live_pool(
         },
         LifecycleObservationSource::Live,
     ))
+}
+
+/// Whether a replica slot has no live worker at the desired version. A worker
+/// that is busy, draining or unhealthy still holds its slot.
+fn lacks_worker(spec: &WorkerPoolSpec, observed: &[WorkerLifecycleSnapshot]) -> bool {
+    replica_slots(spec.replicas).iter().any(|slot| {
+        !observed
+            .iter()
+            .any(|snapshot| snapshot.worker_id == *slot && snapshot.version == spec.version)
+    })
+}
+
+/// Whether a deployed pool lost a worker, for a reconcile tick to plan its
+/// restart (#1744). Observes only: the restart step fences and starts.
+pub fn pool_lacks_worker(
+    port: &dyn WorkerLifecyclePort,
+    spec: &WorkerPoolSpec,
+    environment: &str,
+) -> Result<bool> {
+    let live = port.observe(&WorkerLifecycleScope {
+        product: spec.product.clone(),
+        version: spec.version.clone(),
+        environment: environment.to_string(),
+        expected_generation: 0,
+        worker_id: None,
+    })?;
+    let snapshots: Vec<_> = live
+        .into_iter()
+        .map(|observation| observation.snapshot)
+        .collect();
+    Ok(lacks_worker(spec, &snapshots))
 }
 
 fn may_align(
@@ -653,18 +686,19 @@ impl LocalProcessWorkerLifecycle {
                 worker_id
             );
         }
-        let fencing_generation = std::fs::read_to_string(
-            Self::paths(
-                live_path.parent().unwrap_or_else(|| Path::new(".")),
-                worker_id,
-            )
-            .generation,
-        )
-        .ok()
-        .and_then(|raw| raw.trim().parse().ok())
-        .ok_or_else(|| {
-            anyhow::anyhow!("live worker {worker_id} has no recorded fencing generation")
-        })?;
+        let files = Self::paths(
+            live_path.parent().unwrap_or_else(|| Path::new(".")),
+            worker_id,
+        );
+        let fencing_generation = std::fs::read_to_string(&files.generation)
+            .ok()
+            .and_then(|raw| raw.trim().parse().ok())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "live worker {worker_id} has no recorded fencing generation: {} is missing or unreadable; stop the worker and remove its files, then the next reconcile starts it again",
+                    files.generation.display()
+                )
+            })?;
         Ok(LiveWorkerObservation {
             snapshot,
             observed_at_ms: file_observed_at_ms(live_path)?,

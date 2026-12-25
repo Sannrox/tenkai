@@ -1372,6 +1372,14 @@ async fn compute_snapshot_with_policy(
                         == Some(crate::software_executor::SoftwareExecutorKind::Host)
                 });
                 if let Some(manifest) = live.as_ref()
+                    && kind == crate::manifest::ProductKind::WorkerPool
+                {
+                    if let Some(port) = crate::worker_pool::selected_worker_lifecycle()? {
+                        let spec = crate::worker_pool::spec_from_manifest(manifest)?;
+                        restart |=
+                            crate::worker_pool::pool_lacks_worker(port.as_ref(), &spec, env)?;
+                    }
+                } else if let Some(manifest) = live.as_ref()
                     && let Some(executor) = observe_executor(executors, manifest)?
                 {
                     let request = crate::software_executor::request_from_parts(

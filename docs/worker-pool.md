@@ -55,23 +55,29 @@ and, when needed, `TENKAI_WORKER_LIFECYCLE_FIXTURE` plus
 `tenkai-worker-lifecycle-fixture`. It is not a work scheduler. A fixture
 process exits when its worker directory under the root is removed, since it
 can no longer be observed or stopped.
-A worker that died is restarted under the controller's current fencing
-generation, even when it was started under an older one: after a takeover the
-next reconcile reclaims the slot without manual cleanup. A slot recorded under
-a newer generation still refuses an older controller.
+A reconcile tick observes the pool through the same adapter. When a worker is
+gone, the tick plans a `restart` of the pool, under the usual approvals and
+maintenance windows. A restart of a pool that lost a worker starts only that
+worker; the others keep running. A restart of a complete pool replaces every
+worker. A server looks at an unchanged environment again after five to ten
+minutes, so it can take that long to notice. Without a selected adapter,
+nothing is observed.
+
+The worker starts under the controller's current fencing generation, even when
+the dead one was started under an older one: after a takeover the slot is
+reclaimed without manual cleanup. A slot recorded under a newer generation
+still refuses an older controller.
+
 A live worker whose `<worker>.generation` file is missing or unreadable is
-never rebound: the apply step fails, names the file, and leaves the deployment
-state unknown. Stop that worker process, remove its `<worker>.*` files, then
-[record the deployed version](upgrade-and-rollback.md#recover-unknown-deployment-state)
-and start the pool again:
+never rebound. The tick fails, names the file, and changes nothing in that
+environment. Stop that worker process and remove its `<worker>.*` files; the
+next tick starts it again. When an apply meets the damaged file first, the
+step fails and leaves the deployment state unknown. Then also
+[record the deployed version](upgrade-and-rollback.md#recover-unknown-deployment-state):
 
 ```bash
 tenkaictl env reconcile <env> <product> --deployed <version>
-tenkaictl restart <product> --env <env>
 ```
-
-Without the `restart`, `reconcile` reports the environment as current and starts
-no worker.
 
 Environment inspect shows
 `worker_pool.<product>.{state,replicas,intake,detail,observation_source}`.
