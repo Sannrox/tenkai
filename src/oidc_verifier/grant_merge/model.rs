@@ -169,6 +169,12 @@ impl<'a, V: Default> BTreeMap<&'a str, V> {
             _ => None,
         }
     }
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.slots.iter().flatten()
+    }
+    pub fn get(&self, key: &str) -> Option<&V> {
+        self.slots[usize::from(key.as_bytes()[0] - b'a')].as_ref()
+    }
     pub fn entry(&mut self, key: &'a str) -> &mut Option<V> {
         &mut self.slots[usize::from(key.as_bytes()[0] - b'a')]
     }
@@ -244,6 +250,8 @@ mod tests {
                 }
                 assert_eq!(model.len(), real.len());
                 assert_eq!(model.first_key_value(), real.first_key_value());
+                assert!(model.values().eq(real.values()));
+                assert!(NAMES.iter().all(|key| model.get(key) == real.get(key)));
             }
         }
     }
