@@ -80,9 +80,15 @@ repository-only operating Skill.
   Pull Request, and publishes the survivors. `scripts/ci/mutants.toml` holds
   the scope and the known survivors, one reason each. A new survivor gets a
   test that catches it, or an entry there.
+- `python3 scripts/ci/prove.py` proves with a bounded model checker that a
+  stored grant rule never narrows what the grant file grants
+  (`src/oidc_verifier/grant_merge/proofs.rs`); `--install` fetches the pinned
+  prover first, and `--replay` prints the rules that break a failed proof. The
+  `Proofs` workflow runs it weekly and on Pull Requests that change that code.
+  Fix the code, or file the bug and keep the proof.
 - `python3 -m unittest discover -s scripts/tests -t .` runs the script tests
   (scripts under `scripts/release/` and `scripts/ci/`, and the structure of the
-  release, fuzz and mutants workflows);
+  release, fuzz, mutants and proofs workflows);
   `scripts/tests/requirements.txt` pins PyYAML by hash. CI runs it, with
   `bash scripts/package-release-binaries.sh self-test` and
   `bash scripts/test-install-script.sh`, as `Release tests`.
