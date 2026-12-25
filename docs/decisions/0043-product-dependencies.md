@@ -75,6 +75,11 @@ deployed in the same environment and whose last deployment succeeded. That
 record is durable in the operational store, so every server instance reads the
 same answer, and it does not expire.
 
+A provider that an earlier step of the same plan installs or upgrades also
+satisfies it (#1633). The steps of a plan stop at the first failure, and a
+release is checked again before its own step runs, so a dependent is never
+deployed without its provider.
+
 Recorded observations remain for providers Tenkai does not install, such as a
 managed database. They keep their current age and conflict rules. A contract
 offered by several providers, deployed or observed, is ambiguous and refused
@@ -122,8 +127,9 @@ re-rendered (section 6).
 At apply, Tenkai gives each release that declares requirements a dependency
 document: for each required or optional contract, the providing release and
 the contract version, or `absent` for an optional contract with no provider.
-The document is derived only from the stored deployment records, so it is the
-same on every instance and on retry. The executor delivers it (a file for host
+The document is derived only from the stored deployment records, and for an
+environment runtime also from the steps of its plan that ran before, which it
+reports when the plan ends. So it is the same on every instance and on retry. The executor delivers it (a file for host
 releases, a config object for in-cluster releases).
 
 When the providers of a dependent's contracts change, the same plan re-renders

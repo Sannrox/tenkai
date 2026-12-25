@@ -598,9 +598,27 @@ pub(super) async fn software_request(
     content: &ReleaseContent,
     apply_attempt: String,
 ) -> Result<crate::software_executor::SoftwareApplyRequest> {
+    software_request_after(
+        ctx,
+        content,
+        apply_attempt,
+        &crate::plan::PlannedDeployments::default(),
+    )
+    .await
+}
+
+/// [`software_request`] once the deployments in `planned` have succeeded: its
+/// dependency document names the providers they deploy.
+pub(super) async fn software_request_after(
+    ctx: &mut Ctx,
+    content: &ReleaseContent,
+    apply_attempt: String,
+    planned: &crate::plan::PlannedDeployments,
+) -> Result<crate::software_executor::SoftwareApplyRequest> {
     let mut request = removal_request(ctx, content, apply_attempt).await?;
     if let Some(profile) = &content.manifest.compatibility {
-        let env_obj = crate::environment::environment(ctx, &content.environment).await?;
+        let mut env_obj = crate::environment::environment(ctx, &content.environment).await?;
+        planned.apply_to(&mut env_obj);
         request.dependency_document = crate::dependency_document::json_for_release(
             ctx,
             &env_obj,

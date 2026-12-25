@@ -99,6 +99,9 @@ picks a provider by name, order, or version. A binding
 one candidate, including one deployed provider plus one observation of the
 same contract. Binding to an instance that does not provide a satisfying
 version is refused, naming the dependent, the contract, and the provider.
+Before the dependent is deployed, it can be bound to a provider that is only
+subscribed: the binding is checked against the release at the head of the
+provider's channel. A deployed dependent is bound only to a deployed provider.
 Two components of one instance that provide the same contract count as one
 provider.
 
@@ -107,11 +110,21 @@ deployment in the same environment succeeded. That record is durable in the
 operational store and does not expire. Planning, apply, restart, and rollback
 all use it. A contract offered both by a deployed release and by an observation,
 or by several deployed releases, is ambiguous until a binding selects one.
+A provider the same plan installs or upgrades counts too: with a new provider
+and its dependents subscribed, one plan installs them all, providers first. A
+failed step stops the plan, and each release is checked again right before it is
+deployed, so a provider that fails leaves its dependents undeployed. Two
+providers in one plan are ambiguous like two deployed ones. A provider whose
+step cannot run before the dependent's does not count: one that is held, paced,
+stopped or refused, one going back a version, the runtime agent's own release,
+or, for a host release, any release that is not one. A dependent going back a
+version cannot count on a provider in its plan either.
 Hand-recorded evidence remains for providers Tenkai does not install. The
 observation is the candidate instance `observed`.
 
 When reconcile (including the environment tick after a channel promotion) would
-deploy a release whose required contract is not satisfied in that environment,
+deploy a release whose required contract is satisfied neither in that
+environment nor by the plan it is making,
 Tenkai records a durable hold on that environment and product, names the unmet
 contract and minimum, and makes no change to that product. Other products still
 plan. The hold is re-evaluated when the deployed set changes and on every

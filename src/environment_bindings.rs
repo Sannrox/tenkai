@@ -115,7 +115,8 @@ fn validate_instance_or_default(name: &str) -> Result<()> {
 }
 
 /// Store `binding.{dependent}/{contract}=provider`. Refuses a provider that
-/// does not currently provide a satisfying version of the contract.
+/// does not provide a satisfying version of the contract: by its deployed
+/// release or, while neither side is deployed yet, by its subscribed one.
 pub async fn bind(
     ctx: &mut Ctx,
     env: &str,
@@ -141,7 +142,22 @@ pub(crate) async fn bind_locked(
 ) -> Result<String> {
     validate_binding_names(dependent, contract, Some(provider))?;
     let mut env_obj = environment(ctx, env).await?;
-    let deployed = dependency_document::deployed_set(ctx, &env_obj).await?;
+    let mut deployed = dependency_document::deployed_set(ctx, &env_obj).await?;
+    let is_deployed = |instance: &str| {
+        env_obj
+            .properties
+            .contains_key(&format!("deployed.{instance}"))
+    };
+    // A deployed dependent keeps needing a deployed provider: until the new
+    // one arrives, this binding would leave it without one.
+    if !is_deployed(provider)
+        && !is_deployed(dependent)
+        && let Some(release) =
+            dependency_document::instance_release_id(ctx, &env_obj, provider).await?
+        && let Some(profile) = dependency_document::stored_profile_by_id(ctx, &release).await?
+    {
+        deployed.insert(provider.into(), DeployedRelease::of(provider, "", profile));
+    }
     let observed = observed_provides_for_dependent(ctx, &env_obj, dependent).await?;
     let required = required_for_dependent(ctx, &env_obj, dependent, contract, &deployed).await?;
     if !provider_satisfies(

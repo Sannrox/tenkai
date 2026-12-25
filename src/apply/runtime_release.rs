@@ -107,18 +107,27 @@ pub(crate) async fn runtime_release(
             pin.release_id
         )));
     }
+    // The runtime asks for a release when it reaches the step and reports only
+    // once the plan ends, so the steps before it count as done.
+    let index = plan
+        .steps
+        .iter()
+        .position(|planned| planned.id == step.id)
+        .unwrap_or(0);
+    let reached = crate::plan::PlannedDeployments::after(&plan.steps[..index]);
     // The same checks the server runs before it applies a release itself.
     // A restore pin was compatible when it was installed; it is only placed.
     // A removal deploys nothing, so it is neither checked nor placed.
     let removal = step.action == Action::Remove;
     if !restore && !removal {
-        crate::software_compatibility::require_manifest(
+        crate::software_compatibility::require_manifest_after(
             ctx,
             &plan.environment,
             &content.manifest,
             &content.manifest_digest,
             content.instance_name(),
             crate::software_compatibility::Admission::Step,
+            &reached,
         )
         .await
         .map_err(refused)?;
@@ -140,7 +149,7 @@ pub(crate) async fn runtime_release(
     let mut request = if removal {
         product_execution::removal_request(ctx, &content, attempt).await?
     } else {
-        product_execution::software_request(ctx, &content, attempt).await?
+        product_execution::software_request_after(ctx, &content, attempt, &reached).await?
     };
     // The peers the step grants (ADR 0046 §5); the runtime refuses a
     // document that names any other.

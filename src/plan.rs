@@ -15,6 +15,7 @@ mod approval_brief;
 mod artifact_availability;
 mod convergence;
 mod lifecycle;
+mod planned_deployments;
 mod release_selection;
 
 pub(crate) use convergence::{
@@ -815,6 +816,7 @@ pub(crate) async fn retire_empty_executable_plans(
 }
 
 pub(crate) use lifecycle::{Persistence, Transition};
+pub(crate) use planned_deployments::PlannedDeployments;
 
 pub(crate) async fn transition(
     ctx: &mut Ctx,

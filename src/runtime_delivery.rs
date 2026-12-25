@@ -2132,29 +2132,16 @@ impl RuntimeDeliveryOperations {
         if !caller.issuer_removal && plan.steps.iter().any(removes) {
             return self.idle_after_lapsed(environment, &plan.id).await;
         }
-        // A re-wrap step or a removal deploys nothing, so it needs no
-        // deployment preflight.
-        for step in plan
-            .steps
-            .iter()
-            .filter(|step| step.deploys_release() && step.action != crate::plan::Action::Remove)
-        {
-            crate::software_compatibility::require_release(
-                &mut ctx,
-                environment,
-                &step.release_id,
-                step.instance_name(),
-            )
+        crate::software_compatibility::require_plan(&mut ctx, environment, &plan.steps)
             .await
-            .map_err(|error| match error
-                .downcast_ref::<crate::software_compatibility::CompatibilityBlocked>(
-            ) {
-                Some(blocked) => RuntimeDeliveryError::InvalidRequest(blocked.to_string()),
-                None => RuntimeDeliveryError::Unavailable(
-                    "software compatibility preflight unavailable".into(),
-                ),
+            .map_err(|error| {
+                match error.downcast_ref::<crate::software_compatibility::CompatibilityBlocked>() {
+                    Some(blocked) => RuntimeDeliveryError::InvalidRequest(blocked.to_string()),
+                    None => RuntimeDeliveryError::Unavailable(
+                        "software compatibility preflight unavailable".into(),
+                    ),
+                }
             })?;
-        }
         // A held queued plan stays queued; a claimed Running plan finishes.
         let held = plan.state == crate::plan::PlanState::Computed
             && crate::delivery_hold::active_for_plan(&mut ctx, &plan)
@@ -2629,29 +2616,16 @@ impl RuntimeDeliveryOperations {
         if plan.environment != environment {
             return Err(RuntimeDeliveryError::ForeignEnvironment);
         }
-        // A re-wrap step or a removal deploys nothing, so it needs no
-        // deployment preflight.
-        for step in plan
-            .steps
-            .iter()
-            .filter(|step| step.deploys_release() && step.action != crate::plan::Action::Remove)
-        {
-            crate::software_compatibility::require_release(
-                &mut ctx,
-                environment,
-                &step.release_id,
-                step.instance_name(),
-            )
+        crate::software_compatibility::require_plan(&mut ctx, environment, &plan.steps)
             .await
-            .map_err(|error| match error
-                .downcast_ref::<crate::software_compatibility::CompatibilityBlocked>(
-            ) {
-                Some(blocked) => RuntimeDeliveryError::InvalidRequest(blocked.to_string()),
-                None => RuntimeDeliveryError::Unavailable(
-                    "software compatibility preflight unavailable".into(),
-                ),
+            .map_err(|error| {
+                match error.downcast_ref::<crate::software_compatibility::CompatibilityBlocked>() {
+                    Some(blocked) => RuntimeDeliveryError::InvalidRequest(blocked.to_string()),
+                    None => RuntimeDeliveryError::Unavailable(
+                        "software compatibility preflight unavailable".into(),
+                    ),
+                }
             })?;
-        }
         let expires_at = crate::now_millis().saturating_add(2 * 60 * 1000);
         let claim = self
             .store
