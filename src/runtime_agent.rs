@@ -1,5 +1,6 @@
 //! Pull-only environment runtime for one configured Tenkai environment.
 
+use std::collections::BTreeMap;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -271,6 +272,80 @@ pub enum StepExecutor {
 impl From<PathBuf> for StepExecutor {
     fn from(program: PathBuf) -> Self {
         Self::Program(program)
+    }
+}
+
+/// A step of the claimed plan that did not succeed.
+struct Unfinished<'a> {
+    step: &'a Step,
+    /// The instance that failed: the step's own, or the one that held it back.
+    failed: &'a str,
+    /// Nothing runs after this step.
+    stops: bool,
+}
+
+/// What did not succeed in one claimed plan, and what that holds back (ADR
+/// 0068).
+#[derive(Default)]
+pub(crate) struct StepFailures<'a> {
+    unfinished: Vec<Unfinished<'a>>,
+    /// The instances held back, by the instance that failed.
+    skipped: BTreeMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> StepFailures<'a> {
+    fn is_empty(&self) -> bool {
+        self.unfinished.is_empty()
+    }
+
+    /// Note that `step` ran and failed.
+    pub(crate) fn failed(&mut self, step: &'a Step, stops: bool) {
+        self.unfinished.push(Unfinished {
+            step,
+            failed: step.instance_name(),
+            stops: stops || step.is_strictly_ordered(),
+        });
+    }
+
+    /// Whether `step` must not run, given the `step_needs` of its work. A
+    /// step the server names no needs for runs only while nothing failed. So
+    /// does one the plan itself orders strictly, whatever the server says.
+    pub(crate) fn hold_back(
+        &mut self,
+        step: &'a Step,
+        needs: &BTreeMap<String, Vec<String>>,
+    ) -> bool {
+        let needs = needs.get(&step.id).filter(|_| !step.is_strictly_ordered());
+        let Some(failed) = self
+            .unfinished
+            .iter()
+            .find(|earlier| {
+                earlier.stops || needs.is_none_or(|needs| needs.contains(&earlier.step.id))
+            })
+            .map(|earlier| earlier.failed)
+        else {
+            return false;
+        };
+        self.unfinished.push(Unfinished {
+            step,
+            failed,
+            stops: step.is_strictly_ordered(),
+        });
+        self.skipped
+            .entry(failed)
+            .or_default()
+            .push(step.instance_name());
+        true
+    }
+
+    /// The plan's detail. It names what was held back, because the receipt
+    /// of a skipped step cannot
+    /// ([`crate::terminal_outcome::RUNTIME_SKIPPED_DETAIL`]).
+    fn plan_detail(&self) -> String {
+        if self.is_empty() {
+            return "environment runtime completed every step".into();
+        }
+        crate::terminal_outcome::runtime_failed_detail(&self.skipped)
     }
 }
 
@@ -649,6 +724,7 @@ impl RuntimeClient {
         }
         let approvals = work.approvals;
         let duties = work.health_observations;
+        let step_needs = work.step_needs;
         let (Some(plan), Some(claim)) = (work.plan, work.claim) else {
             if let Err(error) = self.observe_instance_health(&duties).await {
                 eprintln!("instance health observation failed (retrying): {error:#}");
@@ -703,7 +779,7 @@ impl RuntimeClient {
                             detail: if later.id == step.id {
                                 reason.clone()
                             } else {
-                                "not executed after an earlier step failed".into()
+                                crate::terminal_outcome::RUNTIME_SKIPPED_DETAIL.into()
                             },
                             wraps: Vec::new(),
                             provision: None,
@@ -732,11 +808,22 @@ impl RuntimeClient {
             Some((verify, receipts)) => (verify, receipts),
             None => (0, Vec::with_capacity(plan.steps.len())),
         };
-        let mut succeeded = true;
+        let mut failures = StepFailures::default();
         for (index, step) in plan.steps.iter().enumerate().skip(start) {
+            if failures.hold_back(step, &step_needs) {
+                receipts.push(RuntimeStepReceipt {
+                    step_id: step.id.clone(),
+                    succeeded: false,
+                    detail: crate::terminal_outcome::RUNTIME_SKIPPED_DETAIL.into(),
+                    wraps: Vec::new(),
+                    provision: None,
+                });
+                continue;
+            }
             if !self.heartbeat(&plan.id, claim.generation).await? {
                 bail!("runtime claim was fenced before step {}", step.id);
             }
+            let mut stops = false;
             let reboots = step
                 .host
                 .is_some_and(|host| host.action == crate::plan::HostAction::Reboot);
@@ -779,9 +866,25 @@ impl RuntimeClient {
                     None => return Ok(true),
                 }
             } else {
-                let receipt = self
+                let receipt = match self
                     .execute_step(&plan, claim.generation, step, &approvals)
-                    .await?;
+                    .await
+                {
+                    Ok(receipt) => receipt,
+                    // An error would hide the steps that ran and failed
+                    // before this one, so it is reported beside them.
+                    Err(error) if !failures.is_empty() => {
+                        stops = true;
+                        RuntimeStepReceipt {
+                            step_id: step.id.clone(),
+                            succeeded: false,
+                            detail: format!("{error:#}"),
+                            wraps: Vec::new(),
+                            provision: None,
+                        }
+                    }
+                    Err(error) => return Err(error),
+                };
                 // A verify that left the reboot unsettled, such as one the
                 // applier refused because the host has not rebooted yet,
                 // runs again on the next claim.
@@ -803,8 +906,10 @@ impl RuntimeClient {
                     "runtime step {} failed: {}",
                     receipt.step_id, receipt.detail
                 );
+                // Whoever interrupted a deployment command stopped the plan.
+                stops |= crate::terminal_outcome::names_interruption(&receipt.detail);
+                failures.failed(step, stops);
             }
-            succeeded &= receipt.succeeded;
             // The resumed verify settles the reboot before it.
             if start > 0 && index == start {
                 receipts.push(crate::runtime_progress::settled_reboot(
@@ -813,28 +918,12 @@ impl RuntimeClient {
                 ));
             }
             receipts.push(receipt);
-            if !succeeded {
-                break;
-            }
-        }
-        for step in plan.steps.iter().skip(receipts.len()) {
-            receipts.push(RuntimeStepReceipt {
-                step_id: step.id.clone(),
-                succeeded: false,
-                detail: "not executed after an earlier step failed".into(),
-                wraps: Vec::new(),
-                provision: None,
-            });
         }
         self.complete(RuntimeCompletion {
+            succeeded: failures.is_empty(),
+            detail: failures.plan_detail(),
             plan_id: plan.id,
             generation: claim.generation,
-            succeeded,
-            detail: if succeeded {
-                "environment runtime completed every step".into()
-            } else {
-                "environment runtime reported a failed step".into()
-            },
             receipts,
         })
         .await?;
@@ -1094,6 +1183,7 @@ impl RuntimeClient {
             crate::runtime_delivery::INSTANCE_HEALTH_CAPABILITY,
             crate::runtime_delivery::DEBUG_SESSION_CAPABILITY,
             crate::runtime_delivery::DEBUG_ELEVATION_CAPABILITY,
+            crate::runtime_delivery::INDEPENDENT_STEPS_CAPABILITY,
         ];
         if self.workload_identity() {
             capabilities.extend([
@@ -2433,6 +2523,44 @@ fn validate_plan(plan: &Plan, environment: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn step(product: &str, host: bool) -> Step {
+        let mut step: Step = serde_json::from_value(serde_json::json!({
+            "id": product, "order": 0, "product": product, "action": "install", "from": null,
+            "to": "1.0.0", "release_id": product, "release_digest": "", "artifact_digest": "",
+            "workdir": "", "restore": null,
+        }))
+        .unwrap();
+        step.host = host.then_some(crate::plan::HostStep {
+            action: crate::plan::HostAction::Install,
+            expected_generation: 0,
+        });
+        step
+    }
+
+    #[test]
+    fn an_interruption_a_host_step_and_missing_needs_hold_back_every_later_step() {
+        let store = step("store", false);
+        let host = step("host", true);
+        let other = step("other", false);
+        // Needs that would let every step run.
+        let free = [&store, &host, &other]
+            .map(|step| (step.id.clone(), Vec::new()))
+            .into();
+        let held = |failed: &Step, stops, later: &Step, needs: &BTreeMap<String, Vec<String>>| {
+            let mut failures = StepFailures::default();
+            failures.failed(failed, stops);
+            failures.hold_back(later, needs)
+        };
+
+        assert!(!held(&store, false, &other, &free));
+        assert!(held(&store, true, &other, &free));
+        // The plan itself orders a host step, whatever the server says.
+        assert!(held(&host, false, &other, &free));
+        assert!(held(&store, false, &host, &free));
+        // An older server names no needs.
+        assert!(held(&store, false, &other, &BTreeMap::new()));
+    }
 
     #[test]
     fn unknown_sealing_field_is_a_retryable_old_replica() {

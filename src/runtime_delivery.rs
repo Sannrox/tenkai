@@ -800,6 +800,12 @@ pub struct RuntimeWork {
     /// runtime that names `debug_session`, on idle and claimed work alike.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub debug_sessions: Vec<RuntimeDebugSession>,
+    /// For each step of `plan`, the ids of the earlier steps that must have
+    /// succeeded for it to run once a step failed (ADR 0068). A step without
+    /// an entry needs all of them, so work without the field stops at the
+    /// first failure. Only for a runtime that names `independent_steps`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_needs: BTreeMap<String, Vec<String>>,
 }
 
 fn idle_work(environment: &str) -> RuntimeWork {
@@ -812,6 +818,7 @@ fn idle_work(environment: &str) -> RuntimeWork {
         issuer_proofs: Vec::new(),
         health_observations: Vec::new(),
         debug_sessions: Vec::new(),
+        step_needs: BTreeMap::new(),
     }
 }
 
@@ -920,7 +927,16 @@ async fn delivered_work(
     environment: &str,
     plan: Plan,
     claim: RuntimeClaim,
+    independent_steps: bool,
 ) -> Result<RuntimeWork, RuntimeDeliveryError> {
+    // A claim that holds its completion is replayed, not run.
+    let step_needs = if independent_steps && claim.completion_json.is_none() {
+        crate::apply::continuation::step_needs(ctx, environment, &plan.steps)
+            .await
+            .map_err(|error| RuntimeDeliveryError::Unavailable(format!("{error:#}")))?
+    } else {
+        BTreeMap::new()
+    };
     // Sealed steps are verified against the runtime's local policy, and a
     // host step's approvals go to the applier (ADR 0048 §2).
     let approvals = if plan
@@ -948,6 +964,7 @@ async fn delivered_work(
         issuer_proofs: Vec::new(),
         health_observations: Vec::new(),
         debug_sessions: Vec::new(),
+        step_needs,
     })
 }
 
@@ -1311,6 +1328,9 @@ pub struct RuntimeCaller<'a> {
     /// The agent named the `debug_elevation` capability: it decodes
     /// `elevated_until` and refuses writes past it (#1560).
     pub debug_elevation: bool,
+    /// The agent named the `independent_steps` capability: it reads
+    /// `step_needs`, which an older runtime refuses to decode.
+    pub independent_steps: bool,
     /// The agent's installed executor kinds from `x-tenkai-runtime-executors`
     /// (ADR 0057), comma-separated. Recorded on work pull; planning refuses
     /// a release whose executor the runtime lacks.
@@ -1358,6 +1378,9 @@ pub const DEBUG_STREAM_CAPABILITY: &str = "debug_stream";
 /// write commands while it holds; a server names it when it admits their
 /// `started` records (#1560).
 pub const DEBUG_ELEVATION_CAPABILITY: &str = "debug_elevation";
+/// The capability a runtime names to be handed which steps still run after
+/// one failed (ADR 0068).
+pub const INDEPENDENT_STEPS_CAPABILITY: &str = "independent_steps";
 /// What this server admits on runtime work, comma-separated so an agent
 /// keeps to the shape an older server decodes.
 pub const SERVER_RUNTIME_CAPABILITIES: &str =
@@ -2176,6 +2199,7 @@ impl RuntimeDeliveryOperations {
                     issuer_proofs: Vec::new(),
                     health_observations: Vec::new(),
                     debug_sessions: Vec::new(),
+                    step_needs: BTreeMap::new(),
                 }),
                 _ => Err(RuntimeDeliveryError::Unavailable(refusal.to_string())),
             };
@@ -2231,7 +2255,7 @@ impl RuntimeDeliveryOperations {
                 if claim.completion_json.is_none() {
                     require_runtime_placement(&mut ctx, environment, &plan).await?;
                 }
-                delivered_work(&mut ctx, environment, plan, claim).await
+                delivered_work(&mut ctx, environment, plan, claim, caller.independent_steps).await
             }
             None => self.idle_after_lapsed(environment, &plan.id).await,
         }
@@ -4465,6 +4489,7 @@ health = "curl -f http://127.0.0.1:9/health"
                 os_image: false,
                 debug_session: false,
                 debug_elevation: false,
+                independent_steps: false,
                 executors: None,
                 engines: None,
             };
@@ -4521,6 +4546,7 @@ health = "curl -f http://127.0.0.1:9/health"
                         os_image: false,
                         debug_session: false,
                         debug_elevation: false,
+                        independent_steps: false,
                         executors: None,
                         engines: None,
                     },
@@ -4710,6 +4736,7 @@ health = "curl -f http://127.0.0.1:9/health"
                             os_image: false,
                             debug_session: false,
                             debug_elevation: false,
+                            independent_steps: false,
                             executors: None,
                             engines: None,
                         },
@@ -4802,6 +4829,7 @@ health = "curl -f http://127.0.0.1:9/health"
                         os_image: false,
                         debug_session: false,
                         debug_elevation: false,
+                        independent_steps: false,
                         executors: None,
                         engines: None,
                     },
@@ -5817,6 +5845,7 @@ health = "curl -f http://127.0.0.1:9/health"
                     os_image: false,
                     debug_session: false,
                     debug_elevation: false,
+                    independent_steps: false,
                     executors: None,
                     engines: None,
                 },
@@ -5941,6 +5970,7 @@ health = "curl -f http://127.0.0.1:9/health"
                     os_image: false,
                     debug_session: false,
                     debug_elevation: false,
+                    independent_steps: false,
                     executors: None,
                     engines: None,
                 },
@@ -5986,6 +6016,7 @@ health = "curl -f http://127.0.0.1:9/health"
                     os_image: false,
                     debug_session: false,
                     debug_elevation: false,
+                    independent_steps: false,
                     executors: None,
                     engines: None,
                 },

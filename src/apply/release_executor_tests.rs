@@ -1440,6 +1440,62 @@ async fn one_plan_installs_a_provider_before_the_dependents_bound_to_it() {
     );
 }
 
+/// Whichever step of a plan fails, a runtime with the needs the hub sends it
+/// holds back the steps the hub's own apply does.
+#[tokio::test]
+async fn a_runtime_holds_back_the_steps_the_hub_does() {
+    let mut fixture = Fixture::new("runtime-step-needs").await;
+    let database: &[(&str, &str)] = &[("database", "1.0.0")];
+    contract_release(&mut fixture, "app", "1.0.0", &[("api", "1.0.0")], &[]).await;
+    contract_release(
+        &mut fixture,
+        "gateway",
+        "1.0.0",
+        database,
+        &[("api", "1.0.0")],
+    )
+    .await;
+    contract_release(&mut fixture, "spare", "1.0.0", &[], database).await;
+    contract_release(&mut fixture, "store", "1.0.0", &[], database).await;
+    contract_release(&mut fixture, "zeta", "1.0.0", &[], &[]).await;
+    crate::environment_bindings::bind(&mut fixture.ctx, "local", "gateway", "database", "store")
+        .await
+        .unwrap();
+    let executors = SoftwareExecutors::with_default(Arc::new(Recorder::default()));
+    let steps = crate::plan::create_with(&mut fixture.ctx, "local", &executors)
+        .await
+        .unwrap()
+        .steps;
+    let needs = super::continuation::step_needs(&mut fixture.ctx, "local", &steps)
+        .await
+        .unwrap();
+
+    for (index, failing) in steps.iter().enumerate() {
+        let mut hub = super::continuation::FailedSteps::default();
+        hub.failed(&mut fixture.ctx, "local", failing)
+            .await
+            .unwrap();
+        let mut runtime = crate::runtime_agent::StepFailures::default();
+        runtime.failed(failing, false);
+        let (mut by_hub, mut by_runtime) = (Vec::new(), Vec::new());
+        for later in &steps[index + 1..] {
+            if hub.skip(&mut fixture.ctx, later).await.is_some() {
+                by_hub.push(later.product.as_str());
+            }
+            if runtime.hold_back(later, &needs) {
+                by_runtime.push(later.product.as_str());
+            }
+        }
+        assert_eq!(by_runtime, by_hub, "{} fails", failing.product);
+        let expected: &[&str] = match failing.product.as_str() {
+            "store" => &["gateway", "app"],
+            "gateway" => &["app"],
+            _ => &[],
+        };
+        assert_eq!(by_runtime, expected, "{} fails", failing.product);
+    }
+}
+
 #[tokio::test]
 async fn an_interrupted_step_stops_every_later_one() {
     let mut fixture = Fixture::new("interrupted-step").await;

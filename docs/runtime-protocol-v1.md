@@ -6,7 +6,7 @@ There is no served gRPC `RuntimeService`.
 
 | HTTP | Request | Result |
 | --- | --- | --- |
-| `GET /v1/runtime/environments/{environment}/work` | Bearer token and `x-tenkai-runtime-instance`; optional `x-tenkai-runtime-capabilities`, `x-tenkai-runtime-executors`, and `x-tenkai-runtime-engines`. No body. | JSON `RuntimeWork` (`environment`, optional `plan`, optional `claim`, optional `approvals`, optional `issuer_candidate`, optional `health_observations`, optional `debug_sessions`) |
+| `GET /v1/runtime/environments/{environment}/work` | Bearer token and `x-tenkai-runtime-instance`; optional `x-tenkai-runtime-capabilities`, `x-tenkai-runtime-executors`, and `x-tenkai-runtime-engines`. No body. | JSON `RuntimeWork` (`environment`, optional `plan`, optional `claim`, optional `approvals`, optional `issuer_candidate`, optional `health_observations`, optional `debug_sessions`, optional `step_needs`) |
 | `POST /v1/runtime/environments/{environment}/identity-issuer/candidate` | JSON `IssuerKey` (`generation`, `fingerprint`, `certificate`, `sealed_key`) | JSON `IssuerKey`: the candidate the server keeps ([below](#identity-issuer)); `409` when none was asked for |
 | `POST /v1/runtime/environments/{environment}/complete` | JSON `RuntimeCompletion` (`plan_id`, `generation`, `succeeded`, `detail`, `receipts`) | `204` |
 | `POST /v1/runtime/environments/{environment}/progress` | `x-tenkai-runtime-capabilities` naming `os_image`. JSON `RuntimeProgressReport` (`plan_id`, `generation`, `awaiting_boot`, `receipts`) | `204` ([below](#os-image-reboots)); `409` when the claim is not live or another runner recorded it |
@@ -133,8 +133,8 @@ apply.
 Work pull does not accept supported versions and does not negotiate. The
 capabilities are `workload_identity`, `peer_grants`, `issuer_rotation`,
 `issuer_take_up`, `issuer_removal`, `instance_health`, `os_image`,
-`debug_session`, and `debug_elevation`, named comma-separated in `x-tenkai-runtime-capabilities`
-([below](#identity-issuer), [instance health](#instance-health), [OS image reboots](#os-image-reboots), [debug sessions](#debug-sessions)). Completion covers the claimed plan in one request, not one proto
+`debug_session`, `debug_elevation`, and `independent_steps`, named comma-separated in `x-tenkai-runtime-capabilities`
+([below](#identity-issuer), [instance health](#instance-health), [OS image reboots](#os-image-reboots), [debug sessions](#debug-sessions), [steps after a failure](#steps-after-a-failure)). Completion covers the claimed plan in one request, not one proto
 `CompleteStep` per step. Inventory is an admitted facts map, not a proto
 `Observation`.
 
@@ -509,6 +509,30 @@ The server fails the plan with `no_return` once the release's
 Its reconcile tick judges every plan awaiting a runtime from the store, and
 a claim or completion of the plan judges first, so a runtime that returns
 late gets idle work, and its completion is refused (`409`).
+
+### Steps after a failure
+
+A runtime continues past a failed step with the steps that do not depend on it
+([ADR 0068](decisions/0068-continue-independent-steps-after-a-failure.md)).
+The server works out the dependencies, because the plan does not carry the
+contracts of its releases. For a runtime that names `independent_steps`,
+claimed work carries `step_needs`: for each step id, the ids of the earlier
+steps that must have succeeded for it to run.
+
+- A step runs after a failure only when `step_needs` lists it and none of its
+  needs failed or was skipped. A step without an entry is skipped, so with an
+  older server, which sends no `step_needs`, the plan stops at its first failed
+  step. So does one that an older runtime runs.
+- A host, cluster namespace, provision, re-wrap or issuer step and the agent's
+  own release never run after a failure, and nothing runs after one of them
+  fails, whatever `step_needs` says. Nothing runs after an interrupted command
+  either.
+- `step_needs` is not part of the plan or its digest, and no approval covers
+  it. It selects among approved steps and adds none.
+- The receipt of a skipped step keeps the detail `not executed after an earlier
+  step failed`. Servers recognize a skipped step by that exact text; any other
+  text records a failed deployment. The completion's `detail` names the
+  instance that failed and those skipped for it.
 
 ## Typed proto contract
 

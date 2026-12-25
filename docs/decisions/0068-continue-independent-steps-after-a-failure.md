@@ -43,9 +43,8 @@ promised that all of them run.
 - A plan that failed may have deployed any of its other steps, not only those
   before the failure. Per-step results and `status` say which.
 - One apply can report several failures. The first one names the plan's.
-- An environment runtime and delegated delivery still stop at the first failed
-  step. The runtime receives the plan without the contracts of its releases;
-  sending them changes the runtime protocol and needs its own decision.
+- Delegated delivery still stops at the first failed step. So did an environment
+  runtime until the [amendment](#amendment-issue-1746).
 
 ## Rejected alternatives
 
@@ -55,3 +54,31 @@ promised that all of them run.
   that failed.
 - **A setting to choose.** Nobody asked for the old behaviour, and a second
   mode doubles the states to test.
+
+## Amendment (Issue #1746)
+
+An environment runtime follows the same rule. It receives the plan without the
+contracts of its releases, so the server works out the links and sends them
+with the claimed work: for each step, the earlier steps that must have
+succeeded ([protocol](../runtime-protocol-v1.md#steps-after-a-failure)). The
+runtime skips by those links and reads no contracts, so the rule stays in one
+place.
+
+- **Beside the plan, not in it.** The links are computed when the plan is
+  claimed. They are not stored, not in the plan digest and not approved, as in
+  an apply on the server. A new plan field would change the digest: during a
+  rolling upgrade, an older server or runtime drops the field, computes another
+  digest and refuses plans that are already approved.
+- **What the runtime decides itself.** A step the plan orders strictly by its
+  own shape, such as a host step, never runs after a failure, whatever the
+  server sends.
+- **Mixed versions stop at the first failure.** The server sends the links only
+  to a runtime that names the capability, and a runtime without links runs
+  nothing after a failure.
+- **Skipped receipts keep their old text.** An older replica reads any other
+  text as a failed deployment, and would hold back the release. The plan's
+  detail names the instance that failed instead.
+
+Rejected: sending the contracts, which puts a second copy of the rule in the
+runtime; and asking the server after each failure, which an environment that is
+offline cannot do.

@@ -10,7 +10,7 @@ use crate::routing::RoutingConfigExecutor as _;
 use anyhow::{Context as _, Result, bail};
 
 mod cancel;
-mod continuation;
+pub(crate) mod continuation;
 mod execution_admission;
 mod execution_attempt;
 mod execution_lease;

@@ -6,7 +6,7 @@
 //! their contracts do, such as host steps, never run after a failure, and
 //! nothing runs after one of them failed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::environment_bindings::EnvironmentBindings;
@@ -34,11 +34,7 @@ impl StepLinks {
             instance: step.instance_name().to_string(),
             provides: BTreeSet::new(),
             requires: BTreeSet::new(),
-            strict: step.host.is_some()
-                || step.provision.is_some()
-                || step.is_cluster_namespace()
-                || !step.deploys_release()
-                || step.product == crate::runtime_self_upgrade::SELF_PRODUCT,
+            strict: step.is_strictly_ordered(),
             unreadable: None,
         };
         if !links.strict
@@ -142,6 +138,34 @@ impl FailedSteps {
         self.steps.push((links, detail));
         Some(shown)
     }
+}
+
+/// For each of `steps`, the earlier ones that hold it back when they do not
+/// succeed, by step id. An environment runtime has no contracts to read, so
+/// it is handed this with the plan.
+pub(crate) async fn step_needs(
+    ctx: &mut Ctx,
+    environment: &str,
+    steps: &[Step],
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let environment = crate::environment::environment(ctx, environment).await?;
+    let bindings = EnvironmentBindings::from_properties(&environment.properties);
+    let mut earlier: Vec<(&str, StepLinks)> = Vec::with_capacity(steps.len());
+    let mut needs = BTreeMap::new();
+    for step in steps {
+        let links = StepLinks::read(ctx, step).await;
+        if let Some(error) = &links.unreadable {
+            eprintln!("step {}: {}", step.id, unreadable(&links.instance, error));
+        }
+        let needed = earlier
+            .iter()
+            .filter(|(_, before)| before.holds_back(&links, &bindings))
+            .map(|(id, _)| (*id).to_string())
+            .collect();
+        needs.insert(step.id.clone(), needed);
+        earlier.push((&step.id, links));
+    }
+    Ok(needs)
 }
 
 /// Why a step held back by the failure of instance `failed` did not run.
