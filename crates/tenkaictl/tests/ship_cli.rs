@@ -257,6 +257,23 @@ fn a_remote_ship_to_an_uninitialised_server_publishes_nothing() {
     assert_eq!(shipped(&server.ok(&args)), "1.0.0");
 }
 
+/// #1743: the embedded host refuses the same way as the server.
+#[test]
+fn an_embedded_ship_to_an_uninitialised_store_publishes_nothing() {
+    let cli = CliDrill::new("tenkai-ship-embedded-uninitialised", TOKEN, &[]);
+    let manifest = manifest(&cli);
+    let key = release_key(&cli);
+    let mut args = ship_args(&manifest, &key, &cli.release_trust);
+    args.extend(["--source-uri", "https://git.example.com/team/app"]);
+    args.extend(["--revision", "abc", "--version", "1.0.0"]);
+    let refused = cli.fail(&args);
+    assert!(refused.contains("run `tenkaictl init`"), "{refused}");
+
+    // The same version can still ship, so the refusal published nothing.
+    cli.ok(&["init"]);
+    assert_eq!(shipped(&cli.ok(&args)), "1.0.0");
+}
+
 /// #1709: only a version that is in the catalog can be finished with `promote`.
 #[test]
 fn a_refused_publication_names_promote_only_for_a_published_version() {

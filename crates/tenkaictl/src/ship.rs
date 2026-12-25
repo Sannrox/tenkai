@@ -32,6 +32,9 @@ struct Signed {
 
 pub(crate) async fn embedded(ctx: &mut client::Ctx, args: ShipArgs) -> Result<()> {
     let actor = embedded_management_actor()?;
+    // Promotion needs this schema. A release is immutable, so refuse the
+    // shipment before it publishes one that cannot reach a channel (#1743).
+    tenkai::ontology::require_canary_schema(ctx).await?;
     let signed = sign(&args)?;
     let signature = SignatureFile::write(&signed.envelope)?;
     let options = catalog::PublishOptions {
