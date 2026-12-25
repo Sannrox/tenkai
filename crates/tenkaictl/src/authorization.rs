@@ -59,14 +59,6 @@ pub(crate) fn execution_authorization<'a>(
         |reason| apply::ExecutionAuthorization::LocalDevelopment { reason },
     )
 }
-pub(crate) fn reject_remote_migration_bypass(allow_unapproved_development: bool) -> Result<()> {
-    if allow_unapproved_development {
-        bail!(
-            "the local-development package-migration bypass is available only with --target embedded"
-        );
-    }
-    Ok(())
-}
 
 pub(crate) fn load_remote_migration_authorization(
     approval: Option<PathBuf>,

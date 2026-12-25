@@ -1,7 +1,6 @@
 //! Every `--allow-*-development` flag in the argument tree is off unless
-//! typed, and refused with `--target remote` before any request (#1703).
-//! The environment is always named here: without `--env` the client may list
-//! the environments before a command refuses.
+//! typed, and refused with `--target remote` before any request (#1703), with
+//! or without `--env` (#1742).
 
 use std::io::Write as _;
 
@@ -94,21 +93,25 @@ async fn development_bypasses_are_off_by_default_and_refused_remotely() {
             }
 
             // Only `reconcile --once` runs remotely.
-            let also = [long, "development-reason", "env", "once"];
-            let typed = [&remote, &path[..], &arguments(&command, &also)].concat();
-            let cli = Cli::from_arg_matches(&parse(&typed)).unwrap();
-            let mut effective = None;
-            let outcome = tokio::select! {
-                outcome = Box::pin(crate::run(cli, &mut effective)) => outcome,
-                _ = server.accept() => Err(anyhow!("it sent a request")),
-            };
-            if !outcome
-                .as_ref()
-                .is_err_and(|error| error.to_string().contains("--target embedded"))
-            {
-                failures.push(format!(
-                    "{name}: --{long} is not refused remotely: {outcome:?}"
-                ));
+            let without_env = [long, "development-reason", "once"];
+            let with_env = [&without_env[..], &["env"]].concat();
+            for also in [&without_env[..], &with_env] {
+                let typed = [&remote, &path[..], &arguments(&command, also)].concat();
+                let cli = Cli::from_arg_matches(&parse(&typed)).unwrap();
+                let mut effective = None;
+                let outcome = tokio::select! {
+                    outcome = Box::pin(crate::run(cli, &mut effective)) => outcome,
+                    _ = server.accept() => Err(anyhow!("it sent a request")),
+                };
+                if !outcome
+                    .as_ref()
+                    .is_err_and(|error| error.to_string().contains("--target embedded"))
+                {
+                    failures.push(format!(
+                        "{}: not refused remotely: {outcome:?}",
+                        typed[remote.len()..].join(" ")
+                    ));
+                }
             }
         }
     }

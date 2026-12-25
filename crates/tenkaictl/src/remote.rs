@@ -5,7 +5,40 @@ use crate::client_config::{self, ClientConfig};
 use crate::env_args::EnvCommand;
 use crate::fleet_args::FleetCommand;
 use crate::fleet_watch::{FleetWatchOptions, print_fleet_status, run_fleet_watch};
+use crate::migrate_args::MigrateCommand;
 use crate::output::{print_history_page, print_machine_result, print_reconcile_report};
+
+/// Refuse a typed development bypass, which works only on a local store. This
+/// runs before the token is loaded or the environments are listed, so no
+/// request is sent.
+fn refuse_development_bypass(command: &Command) -> Result<()> {
+    let (verb, typed) = match command {
+        Command::Apply {
+            command: None,
+            approval,
+            ..
+        } => ("apply", approval.allow_unapproved_development),
+        Command::Rollback { bypass, .. } => ("rollback", bypass.allow_unapproved_development),
+        Command::Restart { bypass, .. } => ("restart", bypass.allow_unapproved_development),
+        Command::Stop { bypass, .. } => ("stop", bypass.allow_unapproved_development),
+        Command::Start { bypass, .. } => ("start", bypass.allow_unapproved_development),
+        Command::Adopt { bypass, .. } => ("adopt", bypass.allow_unapproved_development),
+        Command::Reconcile {
+            once: true, bypass, ..
+        } => ("reconciliation", bypass.allow_unapproved_development),
+        Command::Migrate {
+            command:
+                MigrateCommand::Apply { approval, .. }
+                | MigrateCommand::Resume { approval, .. }
+                | MigrateCommand::Rollback { approval, .. },
+        } => ("package-migration", approval.allow_unapproved_development),
+        _ => return Ok(()),
+    };
+    if typed {
+        bail!("the local-development {verb} bypass is available only with --target embedded");
+    }
+    Ok(())
+}
 
 pub(crate) async fn run(
     mut cli: Cli,
@@ -13,6 +46,7 @@ pub(crate) async fn run(
     token_file_required: bool,
     unix_socket: Option<std::path::PathBuf>,
 ) -> Result<()> {
+    refuse_development_bypass(&cli.command)?;
     let (client, watch_auth) = if let Some(socket) = unix_socket {
         #[cfg(unix)]
         {
@@ -51,14 +85,7 @@ pub(crate) async fn run(
         client_config::apply_resolved_environment(&mut cli.command, config, &names)?;
     }
     match cli.command {
-        Command::Reconcile {
-            once: true, bypass, ..
-        } => {
-            if bypass.allow_unapproved_development || bypass.development_reason.is_some() {
-                bail!(
-                    "the local-development reconciliation bypass is available only with --target embedded"
-                );
-            }
+        Command::Reconcile { once: true, .. } => {
             let report = client.reconcile().await?;
             let failures = report.failures();
             print_reconcile_report(report);
