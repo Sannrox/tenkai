@@ -235,3 +235,59 @@ fn execution_records_cannot_cross_environment_boundaries() {
         Err(StoreError::EnvironmentMismatch { .. })
     ));
 }
+
+/// A takeover must raise the generation, and leaves its owner and evidence
+/// under the generation it issued.
+#[test]
+fn a_takeover_raises_the_generation_and_keeps_its_evidence() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    environment(&store);
+    let expired_lease = |owner| {
+        let expires = tenkai::now_millis() + 200;
+        let lease = OperationalStore::acquire_lease(&store, "prod", owner, expires).unwrap();
+        while tenkai::now_millis() <= expires {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        lease.generation
+    };
+    assert_eq!(expired_lease("worker-a"), 1);
+    assert_eq!(expired_lease("worker-b"), 2);
+
+    let take = |generation| {
+        let expires = tenkai::now_millis() + 60_000;
+        store.takeover_expired_lease("prod", "standby", generation, expires, "{\"signed\":true}")
+    };
+    for not_higher in [1, 2] {
+        assert!(matches!(
+            take(not_higher).map_err(StoreError::from),
+            Err(StoreError::InvalidData { kind: "lease", .. })
+        ));
+    }
+    assert_eq!(take(7).unwrap().generation, 7);
+    assert_eq!(
+        store.lease_takeover("prod", 7).unwrap(),
+        Some(("standby".into(), "{\"signed\":true}".into()))
+    );
+    assert_eq!(store.lease_takeover("prod", 2).unwrap(), None);
+}
+
+/// Only the environment namespace is bound to an environment's lifetime.
+#[test]
+fn a_retired_environment_grants_no_execution_lease() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .put_environment(&EnvironmentRecord {
+            id: "prod".into(),
+            revision: 0,
+            configuration_json:
+                r#"{"_tenkai_retirement":{"reason":"done","actor":"op","retired_at":1}}"#.into(),
+        })
+        .unwrap();
+    let refused = store
+        .acquire_namespaced_lease("tenkai/environment-execution", "prod", "worker", 1_000)
+        .unwrap_err();
+    assert!(refused.to_string().contains("retired environment"));
+    store
+        .acquire_namespaced_lease("other", "prod", "worker", 1_000)
+        .unwrap();
+}

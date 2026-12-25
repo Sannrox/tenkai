@@ -509,8 +509,9 @@ async fn an_os_image_release_plans_its_four_steps_at_the_image_record_generation
     Applier::write(&path, &image_record("cluster")).unwrap();
     host.release_with("2.1.0", false, OS_IMAGE).await;
     let from = Some("1.5.0".to_string());
+    let plan = host.plan().await;
     assert_eq!(
-        bindings(&host.plan().await),
+        bindings(&plan),
         [
             (Action::Upgrade, from.clone(), HostAction::Stage, 3),
             (Action::Upgrade, from.clone(), HostAction::Reboot, 4),
@@ -528,6 +529,21 @@ async fn an_os_image_release_plans_its_four_steps_at_the_image_record_generation
         format!("{error:#}").contains("belongs to other-os in edge"),
         "{error:#}"
     );
+
+    // Its image steps come bound to the image record; only this process cannot
+    // run them. A step bound to a plain install is refused.
+    let mut steps = plan.steps;
+    let record = AppliedStateRecord::empty("edge", "cluster");
+    crate::host_records::admit(&mut host.ctx, "edge", &[record])
+        .await
+        .unwrap();
+    for expected in ["not installed on this process", "already bound"] {
+        let refused = crate::plan::create_from_steps(&mut host.ctx, "edge", steps.clone())
+            .await
+            .unwrap_err();
+        assert!(format!("{refused:#}").contains(expected), "{refused:#}");
+        steps[0].host.as_mut().unwrap().action = HostAction::Install;
+    }
 }
 
 #[tokio::test]
@@ -1506,6 +1522,47 @@ async fn a_step_whose_applier_died_resolves_interrupted_and_never_runs_again() {
     // next plan starts from it.
     assert_eq!(host.record().generation, 1);
     assert!(matches!(host.record().state, AppliedState::Dirty { .. }));
+}
+
+/// The applier only installs and uninstalls: a stop, or a step that already
+/// names the applier's record, must not turn into an install.
+#[tokio::test]
+async fn a_host_release_is_never_stopped_restarted_or_bound_twice() {
+    let mut host = Host::new("stop").await;
+    host.release("1.0.0", false).await;
+    let plan = host.plan().await;
+    host.apply(&plan).await.unwrap();
+    let record = host.record();
+    crate::host_records::admit(&mut host.ctx, "edge", &[record])
+        .await
+        .unwrap();
+    let refused = crate::plan::create_from_steps(&mut host.ctx, "edge", plan.steps)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("already bound"),
+        "{refused:#}"
+    );
+    let stop = crate::plan::stop_step(&mut host.ctx, "edge", "cluster", "maintenance")
+        .await
+        .unwrap();
+    let refused = crate::plan::create_from_steps(&mut host.ctx, "edge", vec![stop])
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("cannot be stopped"),
+        "{refused:#}"
+    );
+    let restart = crate::plan::restart_step(&mut host.ctx, "edge", "cluster")
+        .await
+        .unwrap();
+    let refused = crate::plan::create_from_steps(&mut host.ctx, "edge", vec![restart])
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("never restarted"),
+        "{refused:#}"
+    );
 }
 
 /// A host instance's sealed values can be re-wrapped (ADR 0045 §5): the

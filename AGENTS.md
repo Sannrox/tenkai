@@ -74,9 +74,15 @@ repository-only operating Skill.
   with `cargo-fuzz`. The `Fuzz` workflow runs it weekly. `tests/fuzz_corpus.rs` replays every seed in `fuzz/corpus/` and
   every saved crash in `fuzz/regressions/` in `cargo test`; a crash is fixed
   in its own Issue and its input committed under `fuzz/regressions/<target>/`.
+- `python3 scripts/ci/mutants.py run --group sqlite`, then `report --group sqlite`,
+  mutation-tests one group of the fencing and convergence code with
+  `cargo-mutants`. The `Mutants` workflow runs every group weekly, never on a
+  Pull Request, and publishes the survivors. `scripts/ci/mutants.toml` holds
+  the scope and the known survivors, one reason each. A new survivor gets a
+  test that catches it, or an entry there.
 - `python3 -m unittest discover -s scripts/tests -t .` runs the script tests
-  (scripts under `scripts/release/` and `scripts/ci/`, and the release and
-  fuzz workflows' structure);
+  (scripts under `scripts/release/` and `scripts/ci/`, and the structure of the
+  release, fuzz and mutants workflows);
   `scripts/tests/requirements.txt` pins PyYAML by hash. CI runs it, with
   `bash scripts/package-release-binaries.sh self-test` and
   `bash scripts/test-install-script.sh`, as `Release tests`.
