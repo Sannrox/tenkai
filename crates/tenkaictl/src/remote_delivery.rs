@@ -3,8 +3,7 @@ use anyhow::{Result, bail};
 use tenkai::command_result::{CommandName, CommandOutcome, CommandResultV1, RetryGuidance};
 
 use crate::args::{ApplyCommand, Command, OutputFormat};
-use crate::authorization::{load_remote_migration_authorization, reject_remote_migration_bypass};
-use crate::flags::DevelopmentBypassFlags;
+use crate::authorization::load_remote_migration_authorization;
 use crate::migrate_args::MigrateCommand;
 use crate::output::{print_machine_result, reported_machine_failure, with_remote_resources};
 use tenkai::package_migration;
@@ -59,11 +58,6 @@ pub(crate) async fn run(
             emergency_reason,
             generation,
         } => {
-            if approval.allow_unapproved_development || approval.development_reason.is_some() {
-                bail!(
-                    "the local-development apply bypass is available only with --target embedded"
-                );
-            }
             let plan_id = plan_id.ok_or_else(|| anyhow::anyhow!("apply requires a plan id"))?;
             let generation = generation
                 .ok_or_else(|| anyhow::anyhow!("--generation is required with --target remote"))?;
@@ -114,13 +108,13 @@ pub(crate) async fn run(
         Command::Rollback {
             product,
             env,
-            bypass,
             emergency_reason,
             allow_recalled_recovery,
             recovery_reason,
             generation,
             no_hold,
             reason,
+            ..
         } => {
             let env = crate::client_config::require_env(env)?;
             // The rollback API carries neither reason, so refuse them instead
@@ -133,11 +127,6 @@ pub(crate) async fn run(
             if no_hold {
                 bail!(
                     "--no-hold applies only when rollback executes now; remote rollback only plans, so clear the hold after apply"
-                );
-            }
-            if bypass.allow_unapproved_development || bypass.development_reason.is_some() {
-                bail!(
-                    "the local-development rollback bypass is available only with --target embedded"
                 );
             }
             let generation = generation
@@ -190,12 +179,12 @@ pub(crate) async fn run(
             product,
             env,
             reason,
-            bypass,
             emergency_reason,
             generation,
+            ..
         } => {
             let (env, generation) =
-                require_remote_lifecycle(env, generation, &bypass, &emergency_reason, "stop")?;
+                require_remote_lifecycle(env, generation, &emergency_reason, "stop")?;
             let result = client
                 .stop_environment(&env, &product, generation, reason)
                 .await
@@ -219,12 +208,12 @@ pub(crate) async fn run(
         Command::Start {
             product,
             env,
-            bypass,
             emergency_reason,
             generation,
+            ..
         } => {
             let (env, generation) =
-                require_remote_lifecycle(env, generation, &bypass, &emergency_reason, "start")?;
+                require_remote_lifecycle(env, generation, &emergency_reason, "start")?;
             let result = client
                 .start_environment(&env, &product, generation)
                 .await
@@ -249,17 +238,12 @@ pub(crate) async fn run(
             env,
             release,
             instance,
-            bypass,
             emergency_reason,
             generation,
+            ..
         } => {
-            let (env, generation) = require_remote_lifecycle(
-                Some(env),
-                generation,
-                &bypass,
-                &emergency_reason,
-                "adopt",
-            )?;
+            let (env, generation) =
+                require_remote_lifecycle(Some(env), generation, &emergency_reason, "adopt")?;
             let result = client
                 .adopt_environment(&env, &release, generation, instance.as_deref())
                 .await
@@ -289,16 +273,12 @@ pub(crate) async fn run(
 fn require_remote_lifecycle(
     env: Option<String>,
     generation: Option<u64>,
-    bypass: &DevelopmentBypassFlags,
     emergency_reason: &Option<String>,
     verb: &str,
 ) -> Result<(String, u64)> {
     let env = crate::client_config::require_env(env)?;
     if emergency_reason.is_some() {
         bail!("--emergency-reason is not sent by remote {verb}; run with --target embedded");
-    }
-    if bypass.allow_unapproved_development || bypass.development_reason.is_some() {
-        bail!("the local-development {verb} bypass is available only with --target embedded");
     }
     let generation = generation
         .ok_or_else(|| anyhow::anyhow!("--generation is required with --target remote"))?;
@@ -374,7 +354,6 @@ pub(crate) async fn run_migrate(
             approval,
         } => {
             let env = crate::client_config::require_env(env)?;
-            reject_remote_migration_bypass(approval.allow_unapproved_development)?;
             let expected_generation = expected_generation.ok_or_else(|| {
                 anyhow::anyhow!("remote package migration apply requires --expected-generation")
             })?;
@@ -422,7 +401,6 @@ pub(crate) async fn run_migrate(
             expected_generation,
             approval,
         } => {
-            reject_remote_migration_bypass(approval.allow_unapproved_development)?;
             let expected_generation = expected_generation.ok_or_else(|| {
                 anyhow::anyhow!("remote package migration resume requires --expected-generation")
             })?;
@@ -461,7 +439,6 @@ pub(crate) async fn run_migrate(
             expected_generation,
             approval,
         } => {
-            reject_remote_migration_bypass(approval.allow_unapproved_development)?;
             let expected_generation = expected_generation.ok_or_else(|| {
                 anyhow::anyhow!("remote package migration rollback requires --expected-generation")
             })?;
