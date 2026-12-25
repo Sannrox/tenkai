@@ -76,7 +76,8 @@ record is durable in the operational store, so every server instance reads the
 same answer, and it does not expire.
 
 A provider that an earlier step of the same plan installs or upgrades also
-satisfies it (#1633). The steps of a plan stop at the first failure, and a
+satisfies it (#1633). A step whose provider's step failed does not run
+([ADR 0068](0068-continue-independent-steps-after-a-failure.md)), and a
 release is checked again before its own step runs, so a dependent is never
 deployed without its provider.
 

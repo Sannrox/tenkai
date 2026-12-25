@@ -123,6 +123,19 @@ prints the message.
 `--allow-unapproved-development` remains embedded-only and restricted to the
 built-in `local` environment.
 
+### After a failed step
+
+An apply continues past a failed step with the steps that do not depend on it
+([ADR 0068](decisions/0068-continue-independent-steps-after-a-failure.md)).
+A step linked to the failed instance by a contract, or to a step skipped for
+that reason, reads `skipped` with `not executed after <instance> failed`. It is
+planned again with the next plan. The plan still ends as failed, with the first
+failure's detail.
+
+Nothing more runs after a failed host, cluster namespace, provision, routing
+or model step, a blocked step, a cancel, or an error that refuses a step before
+it starts. An environment runtime stops at its first failed step.
+
 ## Compatibility
 
 Within version `1`, a client may add a request field only through a new

@@ -16,6 +16,15 @@ pub(crate) fn is_cancellation(detail: &str) -> bool {
         .any(|marker| detail.starts_with(marker))
 }
 
+/// Whether a step's detail names an interrupted deployment command anywhere:
+/// an executor puts its own context before the marker. A step that only
+/// quotes the marker counts too, which stops a plan early and nothing worse.
+pub(crate) fn names_interruption(detail: &str) -> bool {
+    CANCELLATION_PREFIXES
+        .iter()
+        .any(|marker| detail.contains(marker))
+}
+
 /// Classify the terminal evidence proved by one runtime receipt. Runtime
 /// receipts do not encode automatic rollback or cancellation semantics.
 ///

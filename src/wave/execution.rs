@@ -545,7 +545,7 @@ fn evidence_from_outcomes(
     let mut gate = "satisfied";
     let mut health = "passed_or_not_configured";
     let mut detail = plan.status_detail.clone();
-    for outcome in outcomes {
+    for outcome in outcomes.iter().filter(|outcome| !outcome.is_skipped()) {
         match outcome.classified_status()? {
             StepOutcomeStatus::Blocked => {
                 if outcome.is_gate_blocked()? {

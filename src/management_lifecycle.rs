@@ -496,7 +496,8 @@ pub struct ApplyStepResult {
     pub instance: String,
     pub action: String,
     /// `succeeded`, `blocked`, `failed`, `rolled_back`, or `skipped` for a
-    /// step a cancel stopped before it ran (#1274).
+    /// step that never ran, because of a cancel (#1274) or because a step it
+    /// is ordered after failed (#1636).
     pub status: String,
     pub to_version: String,
     /// The step's detail, cut to [`STEP_DETAIL_CHARS`].
@@ -540,7 +541,7 @@ impl ApplyStepResult {
             product: step.product.clone(),
             instance: step.instance_name().to_string(),
             action: step.action.to_string(),
-            status: if outcome.is_cancel_skipped() {
+            status: if outcome.is_skipped() {
                 "skipped".into()
             } else {
                 status.as_str().into()

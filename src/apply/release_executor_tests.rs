@@ -19,6 +19,7 @@ struct Recorder {
     calls: Mutex<Vec<String>>,
     fail: Mutex<Vec<String>>,
     fail_remove: Mutex<bool>,
+    interrupt: Mutex<bool>,
     target_missing: Mutex<bool>,
 }
 
@@ -49,6 +50,9 @@ impl SoftwareExecutor for Recorder {
             .lock()
             .unwrap()
             .push(format!("apply {}@{}", request.product, request.version));
+        if *self.interrupt.lock().unwrap() {
+            anyhow::bail!("deployment command interrupted");
+        }
         if self.fail.lock().unwrap().contains(&request.version) {
             anyhow::bail!("recorder refused {}", request.version);
         }
@@ -1437,11 +1441,39 @@ async fn one_plan_installs_a_provider_before_the_dependents_bound_to_it() {
 }
 
 #[tokio::test]
-async fn a_provider_that_fails_stops_the_plan_before_its_dependent() {
+async fn an_interrupted_step_stops_every_later_one() {
+    let mut fixture = Fixture::new("interrupted-step").await;
+    let recorder = Arc::new(Recorder::default());
+    let executors = SoftwareExecutors::with_default(recorder.clone());
+    contract_release(&mut fixture, "app", "1.0.0", &[], &[]).await;
+    contract_release(&mut fixture, "web", "1.0.0", &[], &[]).await;
+    *recorder.interrupt.lock().unwrap() = true;
+
+    let outcomes = fixture.apply(&executors).await.unwrap();
+
+    assert!(!outcomes[0].is_skipped(), "{outcomes:?}");
+    assert!(outcomes[1].is_skipped(), "{outcomes:?}");
+    assert_eq!(outcomes[1].detail, "not executed after app failed");
+    assert!(
+        !recorder.calls().iter().any(|call| call.contains("web@")),
+        "{:?}",
+        recorder.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_provider_that_fails_skips_its_dependents_and_no_other_step() {
     let mut fixture = Fixture::new("in-plan-provider-fails").await;
     let recorder = Arc::new(Recorder::default());
     let executors = SoftwareExecutors::with_default(recorder.clone());
-    contract_release(&mut fixture, "app", "1.0.0", &[("database", "2.0.0")], &[]).await;
+    contract_release(
+        &mut fixture,
+        "app",
+        "1.0.0",
+        &[("database", "2.0.0")],
+        &[("api", "1.0.0")],
+    )
+    .await;
     contract_release(
         &mut fixture,
         "store",
@@ -1450,15 +1482,66 @@ async fn a_provider_that_fails_stops_the_plan_before_its_dependent() {
         &[("database", "2.0.0")],
     )
     .await;
+    // Linked to the failed provider only through the skipped app.
+    contract_release(&mut fixture, "web", "1.0.0", &[("api", "1.0.0")], &[]).await;
+    contract_release(&mut fixture, "zeta", "1.0.0", &[], &[]).await;
     recorder.fail_version("2.0.0");
 
-    fixture.apply(&executors).await.unwrap();
+    let outcomes = fixture.apply(&executors).await.unwrap();
 
-    assert!(
-        !recorder.calls().iter().any(|call| call.contains("app@")),
-        "{:?}",
-        recorder.calls()
-    );
+    let results: Vec<_> = outcomes
+        .iter()
+        .map(|outcome| {
+            let result =
+                crate::management_lifecycle::ApplyStepResult::from_outcome(outcome).unwrap();
+            (result.product, result.status, result.detail)
+        })
+        .collect();
+    let result = |product: &str| {
+        let (_, status, detail) = results
+            .iter()
+            .find(|(name, ..)| name == product)
+            .unwrap_or_else(|| panic!("{product} is missing from {results:?}"));
+        (status.as_str(), detail.as_str())
+    };
+    assert_eq!(result("store").0, "failed");
+    for dependent in ["app", "web"] {
+        assert_eq!(
+            result(dependent),
+            ("skipped", "not executed after store failed")
+        );
+        let calls = recorder.calls();
+        assert!(
+            !calls
+                .iter()
+                .any(|call| call.contains(&format!("{dependent}@"))),
+            "{calls:?}"
+        );
+    }
+    assert_eq!(result("zeta").0, "succeeded");
+    assert_eq!(fixture.deployed("zeta").await.as_deref(), Some("1.0.0"));
+    // The plan failed, for the reason of the step that failed.
+    let plans = fixture
+        .ctx
+        .list_kind(crate::ontology::KIND_PLAN)
+        .await
+        .unwrap();
+    let stored = crate::plan::load(&mut fixture.ctx, &plans[0].id)
+        .await
+        .unwrap();
+    assert_eq!(stored.state, crate::plan::PlanState::Failed);
+    assert_eq!(stored.status_detail, result("store").1);
+    // Only the step that ran and failed is held.
+    let properties = crate::environment::environment(&mut fixture.ctx, "local")
+        .await
+        .unwrap()
+        .properties;
+    let held: Vec<_> = properties
+        .keys()
+        .filter(|key| key.starts_with("failed_target."))
+        .collect();
+    assert_eq!(held, ["failed_target.store"]);
+
     assert_eq!(fixture.deployed("store").await, None);
     assert_eq!(fixture.deployed("app").await, None);
     // Reconcile does not retry the failed provider, so the dependent waits.

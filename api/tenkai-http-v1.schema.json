@@ -211,7 +211,7 @@
           "description": "The live object that moved since planning, when apply refused the step."
         },
         "status": {
-          "description": "`succeeded`, `blocked`, `failed`, `rolled_back`, or `skipped` for a\nstep a cancel stopped before it ran (#1274).",
+          "description": "`succeeded`, `blocked`, `failed`, `rolled_back`, or `skipped` for a\nstep that never ran, because of a cancel (#1274) or because a step it\nis ordered after failed (#1636).",
           "type": "string"
         },
         "to_version": {
