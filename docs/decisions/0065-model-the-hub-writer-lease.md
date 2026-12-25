@@ -68,6 +68,11 @@ guard, and TLC finds a stale commit in 5 and 7 steps:
 - **The check does not hold the row (`MutantNoShare.cfg`).** A takeover slips
   between the check and the commit.
 
+Since [#1672](https://github.com/Sannrox/tenkai/issues/1672) a
+machine-checked proof removes the bounds: the four properties hold for
+any number of replicas and any lease length, time and generation. It fails
+when either guard is off.
+
 The protocol as built is safe for two reasons:
 
 - The check and the takeover lock the same row in conflicting modes, so the
@@ -158,8 +163,10 @@ Neither counts as a model violation, so no bug Issue is filed.
 1. **Keep the model, and change it with the code.** The model lives beside
    this ADR. It is run again, mutants included, whenever
    `writer_lease.rs` or `writer_fence.rs` changes how a lease is taken,
-   renewed, released or checked. It is not a CI job: the protocol has not
-   changed since 0.6.0, and the run needs Java and the TLA+ tools.
+   renewed, released or checked. The model checker is not a CI job: the
+   protocol has not changed since 0.6.0, and the run needs Java and the TLA+
+   tools. The proof is checked in CI, only on Pull Requests that change the
+   model or the proof (#1672).
 2. **Do not build deterministic simulation of the reconcile tick now.** The
    safety property is decided inside PostgreSQL by two row locks and one
    comparison. The model covers its interleavings exhaustively within the

@@ -86,9 +86,13 @@ repository-only operating Skill.
   prover first, and `--replay` prints the rules that break a failed proof. The
   `Proofs` workflow runs it weekly and on Pull Requests that change that code.
   Fix the code, or file the bug and keep the proof.
+- `python3 scripts/ci/prove_lease.py` checks the proof that the hub writer
+  lease is safe at every size (`docs/decisions/models/hub-writer-lease/`), on
+  x86-64 Linux; `--install` fetches the pinned proof system first. The `Lease
+  proof` workflow runs it on Pull Requests that change the model or the proof.
 - `python3 -m unittest discover -s scripts/tests -t .` runs the script tests
   (scripts under `scripts/release/` and `scripts/ci/`, and the structure of the
-  release, fuzz, mutants and proofs workflows);
+  release, fuzz, mutants, proofs and lease proof workflows);
   `scripts/tests/requirements.txt` pins PyYAML by hash. CI runs it, with
   `bash scripts/package-release-binaries.sh self-test` and
   `bash scripts/test-install-script.sh`, as `Release tests`.

@@ -1,0 +1,30 @@
+name: Lease proof
+
+# Machine-checked proof that the hub writer lease is safe at every size
+# (#1672). Only the model, its proof or the checker can break it, so it runs
+# only on pull requests that change them.
+on:
+  pull_request:
+    paths:
+      - docs/decisions/models/hub-writer-lease/*.tla
+      - scripts/ci/prove.py
+      - scripts/ci/prove_lease.py
+      - .github/workflows/lease-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    name: Prove the writer lease
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the proof system
+        run: python3 scripts/ci/prove_lease.py --install
+      - name: Prove
+        run: python3 scripts/ci/prove_lease.py
