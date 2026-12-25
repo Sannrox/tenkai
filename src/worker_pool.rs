@@ -959,6 +959,28 @@ replicas = 1
         assert!(live.iter().any(|item| item.snapshot.worker_id == "w2"));
     }
 
+    /// #1744: a reconcile tick restarts a pool that lost a worker. The other
+    /// workers may be busy, so only the lost one starts.
+    #[test]
+    fn restart_of_a_pool_that_lost_a_worker_leaves_the_others_running() {
+        let desired = spec(2);
+        let port = FakeWorkerLifecycle::new();
+        port.set_observed_at_ms(crate::now_millis());
+        port.seed({
+            let mut busy = ready_snapshot(&desired, "w1");
+            busy.state = "active".into();
+            busy.active_claims = 1;
+            busy
+        });
+        assert!(pool_lacks_worker(&port, &desired, "local").unwrap());
+        let (decision, observed, _, _) =
+            admit(&desired, &port, 1, 2, None, crate::now_millis(), true);
+        assert_eq!(decision, WorkerPoolDecision::Apply { replicas: 2 });
+        assert_eq!(observed.observed_replicas, 2);
+        assert!(port.drain_requested().is_empty());
+        assert!(!pool_lacks_worker(&port, &desired, "local").unwrap());
+    }
+
     #[test]
     fn restart_does_not_replace_when_governance_is_unavailable() {
         let desired = spec(1);
