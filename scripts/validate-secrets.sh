@@ -32,6 +32,15 @@ fi
 # `TENKAI_..._TOKEN_FILE=` names a path and does not match.
 TOKEN_ASSIGNMENT='TENKAI_[A-Z0-9_]*TOKENS?='
 
+# The same variables as a mapping key (`NAME: value`, `"NAME": "value"`) and as
+# the name of a container environment entry (`name: NAME`, then `value: ...`).
+# An unquoted key starts its line or a flow mapping, so prose does not match.
+TOKEN_NAME='TENKAI_[A-Z0-9_]*TOKENS?'
+MAPPING_KEY="(^|[{,])[[:space:]]*(-[[:space:]]+)?${TOKEN_NAME}[[:space:]]*:[[:space:]]+(.*)\$"
+QUOTED_KEY="[\"']${TOKEN_NAME}[\"'][[:space:]]*:[[:space:]]*(.*)\$"
+ENTRY_NAME="(^|[{,[:space:]-])[\"']?name[\"']?[[:space:]]*:[[:space:]]*[\"']?${TOKEN_NAME}[\"']?[[:space:]]*([,}#].*)?\$"
+ENTRY_VALUE="^[[:space:]{,]*(-[[:space:]]+)?[\"']?value[\"']?[[:space:]]*:[[:space:]]*(.*)\$"
+
 # Only these exact placeholder values may follow a Tenkai token assignment.
 token_value_allowed() {
   local value="$1"
@@ -60,6 +69,66 @@ assignment_value() {
   printf '%s' "$value"
 }
 
+# The scalar that starts a mapping value: what the quotes hold, or the text up
+# to a comment, a comma or a closing brace. Outside YAML and Markdown an
+# unquoted value is code, not a literal, and yields nothing.
+mapping_value() {
+  local file="$1" value="$2"
+  case "$value" in
+    \"*) value="${value#\"}"; value="${value%%\"*}" ;;
+    \'*) value="${value#\'}"; value="${value%%\'*}" ;;
+    \$*) value="${value%%[[:space:]]#*}"; value="${value%"${value##*[![:space:]]}"}" ;;
+    *)
+      case "$file" in
+        *.yml | *.yaml | *.md) ;;
+        *) return 0 ;;
+      esac
+      value="${value%%[[:space:]]#*}"
+      [[ "$value" == \#* || "$value" == '{}' ]] && value=""
+      value="${value%%[,\}]*}"
+      value="${value%"${value##*[![:space:]]}"}"
+      ;;
+  esac
+  printf '%s' "$value"
+}
+
+# A reference passes; the default inside one (`${NAME:-default}`) is a value.
+refuse_literal() {
+  local file="$1" value="$2"
+  if [[ "$value" == \$* ]]; then
+    value="$(printf '%s' "$value" | sed -nE 's/^\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}$/\1/p')"
+  fi
+  [[ -z "$value" || "$value" == \$* ]] && return 0
+  token_value_allowed "$value" || fail "literal Tenkai token in ${file}"
+}
+
+# Set while the last added line named a token variable whose value follows.
+entry_open=0
+
+scan_mapping() {
+  local file="$1" rest="$2" open="$entry_open"
+  entry_open=0
+  [[ "$file" != scripts/validate-secrets.sh ]] || return 0
+  if [[ "$rest" =~ $ENTRY_NAME ]]; then
+    rest="${BASH_REMATCH[2]}"
+    open=1
+    [[ "$rest" =~ $ENTRY_VALUE ]] || entry_open=1
+  fi
+  if [[ "$open" -eq 1 && "$rest" =~ $ENTRY_VALUE ]]; then
+    refuse_literal "$file" "$(mapping_value "$file" "${BASH_REMATCH[2]}")"
+    return 0
+  fi
+  while [[ "$rest" =~ $QUOTED_KEY ]]; do
+    rest="${BASH_REMATCH[1]}"
+    refuse_literal "$file" "$(mapping_value "$file" "$rest")"
+  done
+  rest="$2"
+  while [[ "$rest" =~ $MAPPING_KEY ]]; do
+    rest="${BASH_REMATCH[3]}"
+    refuse_literal "$file" "$(mapping_value "$file" "$rest")"
+  done
+}
+
 scan_line() {
   local file="$1"
   local line="$2"
@@ -74,17 +143,7 @@ scan_line() {
     if [[ -z "$value" ]]; then
       continue
     fi
-    if [[ "$value" == \$* ]]; then
-      default="$(printf '%s' "$value" | sed -nE 's/^\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}$/\1/p')"
-      if [[ -z "$default" || "$default" == \$* ]]; then
-        continue
-      fi
-      value="$default"
-    fi
-    if token_value_allowed "$value"; then
-      continue
-    fi
-    fail "literal Tenkai token assignment in ${file}"
+    refuse_literal "$file" "$value"
   done < <(printf '%s\n' "$line" | grep -oE "${TOKEN_ASSIGNMENT}[^[:space:]]*")
 }
 
@@ -119,7 +178,9 @@ scan_diff() {
   local file="" pem=0
   while IFS= read -r line; do
     case "$line" in
+      @@*) entry_open=0 ;;
       +++\ *)
+        entry_open=0
         file="${line#+++ }"
         # Every diff below pins b/, whatever diff.mnemonicPrefix or
         # diff.noprefix the local git config sets.
@@ -142,9 +203,48 @@ scan_diff() {
     fi
     if [[ "$line" == +* ]]; then
       scan_line "$file" "${line#+}"
+      scan_mapping "$file" "${line#+}"
     fi
   done <<<"$diff"
 }
+
+# The same self-check for mappings. A container entry spans two added lines;
+# `|` stands for the line break.
+while IFS= read -r text; do
+  (scan_diff "+++ b/self-check.yaml"$'\n'"+${text//|/$'\n+'}") 2>/dev/null \
+    || fail "self-check: a placeholder mapping was flagged: ${text}"
+done <<'EOF'
+  TENKAI_MANAGEMENT_TOKEN: ${{ secrets.TENKAI_MANAGEMENT_TOKEN }}
+  TENKAI_MANAGEMENT_TOKEN: replace-from-secret-store # from the store
+  TENKAI_MANAGEMENT_TOKEN: "$TOKEN"
+  TENKAI_MANAGEMENT_TOKEN: ${TENKAI_MANAGEMENT_TOKEN:-tenkai-local-management}
+  TENKAI_RUNTIME_TOKENS: '{}'
+  TENKAI_MANAGEMENT_TOKEN_FILE: /etc/tenkai/token
+{"TENKAI_MANAGEMENT_TOKEN": "replace-from-secret-store", "OTHER": "x"}
+Set TENKAI_MANAGEMENT_TOKEN: the server refuses to start without it.
+- name: TENKAI_MANAGEMENT_TOKEN|  value: replace-from-secret-store
+- name: TENKAI_MANAGEMENT_TOKEN|  valueFrom:|    secretKeyRef:
+- name: TENKAI_MANAGEMENT_TOKEN|  valueFrom: x|- name: OTHER|  value: plain
+EOF
+while IFS= read -r text; do
+  if (scan_diff "+++ b/self-check.yaml"$'\n'"+${text//|/$'\n+'}") 2>/dev/null; then
+    fail "self-check: a literal token mapping passed: ${text}"
+  fi
+done <<'EOF'
+  TENKAI_MANAGEMENT_TOKEN: tk9f2c7a1e4b8d
+  TENKAI_MANAGEMENT_TOKEN: "tk9f2c7a1e4b8d" # not replace-from-secret-store
+  TENKAI_RUNTIME_TOKENS: '{"tk9f2c7a1e4b8d":"prod"}'
+- TENKAI_GATE_TOKEN: tk9f2c7a1e4b8d
+  TENKAI_GATE_TOKEN: ${TENKAI_GATE_TOKEN:-tk9f2c7a1e4b8d}
+{"TENKAI_MANAGEMENT_TOKEN":"$A","TENKAI_GATE_TOKEN":"tk9f2c7a1e4b8d"}
+{TENKAI_MANAGEMENT_TOKEN: $A, TENKAI_GATE_TOKEN: tk9f2c7a1e4b8d}
+env: {TENKAI_GATE_TOKEN: tk9f2c7a1e4b8d}
+{"TENKAI_MANAGEMENT_TOKEN":"tk9f2c7a1e4b8d","OTHER":"x"}
+- name: TENKAI_MANAGEMENT_TOKEN|  value: tk9f2c7a1e4b8d
+- name: "TENKAI_MANAGEMENT_TOKEN" # hub|  value: "tk9f2c7a1e4b8d"
+- {name: TENKAI_MANAGEMENT_TOKEN, value: tk9f2c7a1e4b8d}
+{"name":"TENKAI_MANAGEMENT_TOKEN","value":"tk9f2c7a1e4b8d"}
+EOF
 
 base=""
 for candidate in origin/main refs/remotes/origin/main main "${GITHUB_BASE_REF:-}"; do
