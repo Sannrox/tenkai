@@ -701,8 +701,26 @@ mod tests {
         assert!(dumped.contains("TENKAI_ENVIRONMENT=lab"));
         assert!(dumped.contains("TENKAI_PRODUCT=app"));
         assert!(dumped.contains("TENKAI_INSTANCE=app"));
+        assert!(dumped.contains(&format!("{VERSION_ENV}=1.2.3")));
         assert!(dumped.contains("TENKAI_FENCING_GENERATION=3"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_file_with_an_execute_bit_is_a_guard() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("tenkai-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("guard");
+        std::fs::write(&file, "").unwrap();
+        for (mode, executable) in [(0o755, true), (0o100, true), (0o644, false)] {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(is_executable_file(&file), executable, "{mode:o}");
+        }
+        // A directory carries execute bits too.
+        assert!(!is_executable_file(&dir));
+        assert!(!is_executable_file(&dir.join("missing")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -815,6 +833,41 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The guard passes the named instance and the version on, reports a
+    /// command killed by a signal as 128 plus the signal, and leaves nothing
+    /// of the command running.
+    #[tokio::test]
+    async fn guard_names_the_instance_and_signal_and_ends_background_children() {
+        let dir = std::env::temp_dir().join(format!("tenkai-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut fence = StaticFence;
+        let lock_path = dir.join("mutation.lock");
+        let command = MutationCommand {
+            lock_path: &lock_path,
+            workdir: &dir,
+            environment: "lab",
+            product: "database",
+            instance: "db-a",
+            version: "1.2.3",
+            command: "env > env.txt; sleep 600 & kill -KILL $$",
+        };
+        // A surviving child would hold the guard until it ends by itself.
+        let outcome =
+            tokio::time::timeout(std::time::Duration::from_secs(60), run(&mut fence, command))
+                .await
+                .expect("the guard waited for a background child")
+                .unwrap();
+        assert_eq!(
+            outcome,
+            Err("deployment command exited with exit status: 137".into())
+        );
+        let env = std::fs::read_to_string(dir.join("env.txt")).unwrap();
+        for line in ["TENKAI_INSTANCE=db-a", &format!("{VERSION_ENV}=1.2.3")] {
+            assert!(env.lines().any(|found| found == line), "{line}: {env}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A process group whose only member has exited but is not reaped yet:
     /// macOS answers `EPERM` for it, as it does for a moment after every
     /// deployment command that left a child behind (#1695).
@@ -924,6 +977,17 @@ mod tests {
         );
         assert_eq!(fence.refreshes, 2, "refused at the refresh before the go");
         assert!(!marker.exists(), "a stale guard ran its command");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The outer error is the lock's, the inner one is the work's own.
+    #[test]
+    fn failed_guarded_work_is_not_a_lock_failure() {
+        let dir = std::env::temp_dir().join(format!("tenkai-guard-{}", uuid::Uuid::new_v4()));
+        let failed = with_mutation_lock(&dir.join("mutation.lock"), || -> Result<()> {
+            bail!("target refused")
+        });
+        assert_eq!(failed.unwrap().unwrap_err().to_string(), "target refused");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

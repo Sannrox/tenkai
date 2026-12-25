@@ -1,0 +1,157 @@
+# Scope and known survivors of the `Mutants` workflow (#1664), read by
+# scripts/ci/mutants.py.
+#
+# A group is one cargo-mutants run, split into `shards` parallel jobs.
+#   files        every function in the file is mutated
+#   lease_files  only functions with `lease` in their name are mutated
+#   targets      `cargo test` options that select what is built and run
+#   test_args    options for the test binaries
+#   postgres     builds feature `postgres` and needs TENKAI_POSTGRES_URL
+
+# The guard binary the core tests start is built from tenkai-runtime.
+[[group]]
+name = "fencing"
+shards = 1
+files = ["src/fenced_mutation.rs", "src/writer_fence.rs"]
+targets = ["--package=tenkai-runtime", "--lib", "--test=guard_signals"]
+
+[[group]]
+name = "convergence"
+shards = 8
+files = ["src/plan/convergence.rs"]
+targets = ["--package=tenkai-runtime", "--lib", "--test=guard_signals", "--test=reconcile_properties"]
+
+[[group]]
+name = "sqlite"
+shards = 1
+files = ["crates/tenkai-sqlite/src/objects/namespaced_leases.rs"]
+lease_files = ["crates/tenkai-sqlite/src/plans.rs"]
+targets = ["--lib"]
+
+[[group]]
+name = "postgres"
+shards = 1
+files = ["crates/tenkai-postgres/src/postgres_imp/leases.rs"]
+lease_files = ["crates/tenkai-postgres/src/postgres_imp/catalog_graph.rs"]
+postgres = true
+targets = ["--lib"]
+test_args = ["--ignored", "live_lease_fencing", "live_postgres_delivery_effects", "live_postgres_catalog"]
+
+# Known survivors. The reason says why no test can catch the change, or starts
+# with "no test yet" and names what one would need. `mutant` is the name
+# cargo-mutants prints, without line and column; `count` (default 1) is how
+# many of that name may survive.
+
+[[survivor]]
+mutant = "src/fenced_mutation.rs: replace < with <= in wait_for_process_group_exit"
+reason = "gives up at most one 10 ms poll later, when the five-second limit is met exactly"
+
+[[survivor]]
+mutant = "src/fenced_mutation.rs: replace < with <= in supervise"
+reason = "moves the memory cap on captured output by less than one 256-byte read; the reported text is shortened further afterwards"
+
+[[survivor]]
+mutant = "src/fenced_mutation.rs: replace - with + in supervise"
+reason = "moves the memory cap on captured output by less than one 256-byte read; the reported text is shortened further afterwards"
+
+[[survivor]]
+mutant = "crates/tenkai-sqlite/src/plans.rs: replace > with >= in SqliteStore::grant_lease"
+count = 2
+reason = "differs only when the lease expires in the very millisecond the store reads the real clock"
+
+[[survivor]]
+mutant = "crates/tenkai-sqlite/src/objects/namespaced_leases.rs: replace > with >= in SqliteStore::acquire_namespaced_lease"
+reason = "differs only when the lease expires in the very millisecond the store reads the real clock"
+
+[[survivor]]
+mutant = "crates/tenkai-postgres/src/postgres_imp/catalog_graph.rs: replace > with >= in Inner::catalog_acquire_lease"
+reason = "differs only when the lease expires in the very millisecond the store reads the real clock"
+
+[[survivor]]
+mutant = "crates/tenkai-postgres/src/postgres_imp/catalog_graph.rs: replace > with >= in Inner::catalog_takeover_lease"
+reason = "differs only when the lease expires in the very millisecond the store reads the real clock"
+
+[[survivor]]
+mutant = "crates/tenkai-postgres/src/postgres_imp/catalog_graph.rs: replace > with >= in catalog_apply_lease"
+reason = "differs only when the lease expires in the very millisecond the store reads the real clock"
+
+[[survivor]]
+mutant = "crates/tenkai-postgres/src/postgres_imp/catalog_graph.rs: replace > with >= in typed_apply_lease_is_active"
+reason = "differs only when the lease expires in the very millisecond the store reads the real clock"
+
+[[survivor]]
+mutant = "crates/tenkai-postgres/src/postgres_imp/leases.rs: replace > with >= in Inner::acquire_lease"
+count = 2
+reason = "differs only when the lease expires in the very millisecond the store reads the real clock"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace && with || in bind_host_steps"
+reason = "no test yet: needs an OS image release whose step is bound to an action that does not update the image"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace == with != in bind_host_steps"
+count = 2
+reason = "checks the maintenance window at another step of the same image update; the window and the refusal are the same"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace > with >= in validate_model_routing_rollout_order"
+count = 2
+reason = "compares the positions of two different steps, which are never equal"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace > with >= in refuse_inverted_contract_order"
+count = 4
+reason = "compares the positions of two different products, which are never equal"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace match guard *release != step.release_id with true in config_presets"
+reason = "compares a release's presets with themselves, which finds no conflict"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace && with || in contract_plan_order_bound"
+reason = "one side already restarts here, so the other branches give the same order"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace match guard entry.action != Action::Remove with true in compute_snapshot_with_policy"
+reason = "a removed instance is no longer among the remaining releases the guard reads"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace |= with &= in compute_snapshot_with_policy"
+count = 2
+reason = "only software releases declare contracts, so neither a model runtime nor a routing configuration is ever held for one"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace == with != in compute_snapshot_with_policy"
+count = 2
+reason = "a preview takes no subscription, so its teardown state changes nothing here; no test yet for a model runtime stepping back while a software release is held"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace || with && in compute_snapshot_with_policy"
+count = 3
+reason = "a promotion records a channel version and release together, and contracts of a new install order it the same either way; no test yet for the third, which needs a secret directory without a container executor"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace && with || in compute_snapshot_with_policy"
+count = 3
+reason = "one widens a set that is read only for restarts; no test yet for the other two, which need a certificate provider and a dependent that both step back, with one caller admitted and one new"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: delete ! in compute_snapshot_with_policy"
+reason = "no test yet: needs a certificate provider and a dependent that both step back, with one caller admitted and one new"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace || with && in attach_provision"
+count = 2
+reason = "no test yet: needs a provision release beside a re-wrap or issuer step"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace == with != in attach_provision"
+reason = "no test yet: needs two provision releases in one plan, one with a saved plan"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace || with && in attach_target_changes"
+reason = "no test yet: needs a removal on an executor that renders target changes"
+
+[[survivor]]
+mutant = "src/plan/convergence.rs: replace || with && in contract_plan_order_bound"
+reason = "a provider and a dependent moving in opposite directions are refused before this"

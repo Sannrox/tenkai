@@ -3922,6 +3922,7 @@ mod tests {
 
     #[test]
     fn semantic_version_direction_is_recorded() {
+        assert_eq!(classify_change("1.0.0", "1.0.0"), Action::Upgrade);
         assert_eq!(classify_change("2.0.0", "1.9.0"), Action::Downgrade);
         assert_eq!(classify_change("1.9.0", "2.0.0"), Action::Upgrade);
     }
@@ -4543,6 +4544,966 @@ mod tests {
         .unwrap()
         .ranks;
         assert!(ranks["z-app"] < ranks["a-db"], "{ranks:?}");
+    }
+
+    #[test]
+    fn model_and_routing_rank_by_direction() {
+        use crate::manifest::ProductKind::{ModelRuntime, RoutingConfig};
+        let rank = model_routing_rollout_rank;
+        assert!(rank(ModelRuntime, Action::Upgrade) < rank(RoutingConfig, Action::Upgrade));
+        assert!(rank(RoutingConfig, Action::Remove) < rank(ModelRuntime, Action::Remove));
+    }
+
+    #[test]
+    fn only_a_restart_keeps_the_profile_a_target_lacks() {
+        let installed = BTreeMap::from([("app".to_string(), test_profile(&[], &[]))]);
+        let kept = |action| overlay_profiles(&installed, &BTreeMap::new(), &[("app", action)]);
+        assert_eq!(kept(Action::Restart).len(), 1);
+        assert_eq!(kept(Action::Upgrade).len(), 0);
+        assert_eq!(kept(Action::Remove).len(), 0);
+    }
+
+    /// One side forward and one side reverse has no required order here.
+    #[test]
+    fn mixed_directions_are_not_an_inverted_order() {
+        let edges = vec![("db".to_string(), "app".to_string(), "database".to_string())];
+        for (first, second) in [
+            (Action::Remove, Action::Upgrade),
+            (Action::Upgrade, Action::Remove),
+        ] {
+            for ordered in [
+                [("app", first), ("db", second)],
+                [("db", first), ("app", second)],
+            ] {
+                refuse_inverted_contract_order(&ordered, &edges, &edges, &[], &BTreeSet::new())
+                    .unwrap();
+            }
+        }
+    }
+
+    /// The running dependent used the provider; its target no longer does.
+    #[test]
+    fn a_restart_beside_a_step_back_follows_the_installed_contract() {
+        let installed = |app: &str, db: &str| {
+            BTreeMap::from([
+                (app.into(), test_profile(&[("database", "1.0.0")], &[])),
+                (db.into(), test_profile(&[], &[("database", "1.0.0")])),
+            ])
+        };
+        let ranks = |app: (&str, Action), db: (&str, Action)| {
+            let target = BTreeMap::from([
+                (app.0.into(), test_profile(&[], &[])),
+                (db.0.into(), test_profile(&[], &[("database", "1.0.0")])),
+            ]);
+            contract_plan_order(&[app, db], &target, &installed(app.0, db.0))
+                .unwrap()
+                .ranks
+        };
+        let back = ranks(("z-app", Action::Downgrade), ("a-db", Action::Restart));
+        assert!(back["z-app"] < back["a-db"], "{back:?}");
+        let lost = ranks(("a-app", Action::Restart), ("z-db", Action::Downgrade));
+        assert!(lost["z-db"] < lost["a-app"], "{lost:?}");
+        let forward = ranks(("a-app", Action::Restart), ("z-db", Action::Upgrade));
+        assert!(forward["z-db"] < forward["a-app"], "{forward:?}");
+        // Neither side goes back, so name order stays.
+        let name = ranks(("z-app", Action::Upgrade), ("a-db", Action::Restart));
+        assert!(name["a-db"] < name["z-app"], "{name:?}");
+
+        // The same holds while the target still has the contract.
+        let both = installed("z-app", "a-db");
+        let pending = [("z-app", Action::Downgrade), ("a-db", Action::Restart)];
+        let back = contract_plan_order(&pending, &both, &both).unwrap().ranks;
+        assert!(back["z-app"] < back["a-db"], "{back:?}");
+    }
+
+    #[test]
+    fn a_restarted_provider_precedes_a_dependent_it_already_admits() {
+        let target = BTreeMap::from([(
+            "app".to_string(),
+            test_profile(&[("database", "1.0.0")], &[]),
+        )]);
+        let installed = BTreeMap::from([(
+            "db".to_string(),
+            test_profile(&[], &[("database", "1.0.0")]),
+        )]);
+        let ranks = contract_plan_order_bound(
+            &[("app", Action::Install), ("db", Action::Restart)],
+            &target,
+            &installed,
+            &crate::environment_bindings::EnvironmentBindings::default(),
+            |_, _| false,
+            |_, _, _| true,
+        )
+        .unwrap()
+        .ranks;
+        assert!(ranks["db"] < ranks["app"], "{ranks:?}");
+    }
+
+    #[test]
+    fn a_caller_never_runs_before_the_provider_that_admits_it() {
+        let admits = BTreeSet::from([("db".to_string(), "app".to_string())]);
+        let check = |ordered: &[(&str, Action)]| {
+            refuse_inverted_contract_order(ordered, &[], &[], &[], &admits)
+        };
+        check(&[("db", Action::Upgrade), ("app", Action::Install)]).unwrap();
+        let err = check(&[("app", Action::Install), ("db", Action::Upgrade)])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("db must admit app"), "{err}");
+    }
+
+    #[test]
+    fn adopt_needs_a_product_and_a_version() {
+        assert_eq!(parse_adopt_release("api@1.0.0").unwrap(), ("api", "1.0.0"));
+        for release in ["api", "api@", "@1.0.0"] {
+            let error = parse_adopt_release(release).unwrap_err().to_string();
+            assert!(error.contains("requires product@version"), "{error}");
+        }
+    }
+
+    /// An embedded planner with an environment `local`.
+    async fn planner() -> (std::path::PathBuf, Ctx) {
+        let root = std::env::temp_dir().join(format!("tenkai-planner-{}", uuid::Uuid::new_v4()));
+        let mut ctx = Ctx::embedded(root.join("tenkai.db")).unwrap();
+        crate::ontology::register(&mut ctx).await.unwrap();
+        env_add(&mut ctx, "local", "fixture").await.unwrap();
+        (root, ctx)
+    }
+
+    /// Publish `product`@`version` with `rest` after its `[product]` fields.
+    async fn publish_release(
+        ctx: &mut Ctx,
+        root: &std::path::Path,
+        product: &str,
+        version: &str,
+        rest: &str,
+    ) {
+        let dir = root.join(format!("{product}-{version}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("tenkai.toml");
+        std::fs::write(
+            &manifest,
+            format!("[product]\nname = \"{product}\"\nversion = \"{version}\"\n{rest}"),
+        )
+        .unwrap();
+        let options = crate::catalog::PublishOptions {
+            allow_unsigned_development: true,
+            ..Default::default()
+        };
+        crate::catalog::publish(ctx, &manifest, &options)
+            .await
+            .unwrap();
+    }
+
+    async fn set_property(ctx: &mut Ctx, name: &str, value: &str) {
+        let mut env = crate::environment::environment(ctx, "local").await.unwrap();
+        env.properties.insert(name.into(), value.into());
+        ctx.put(env).await.unwrap();
+    }
+
+    const SHELL: &str = "[deploy]\ninstall = \"true\"\n";
+
+    /// Record `api`@1.0.0 as deployed to the instance `api` and to `blue`.
+    async fn deployed_twice(ctx: &mut Ctx, root: &std::path::Path) {
+        publish_release(ctx, root, "api", "1.0.0", SHELL).await;
+        for instance in ["api", "blue"] {
+            set_property(ctx, &format!("deployed.{instance}"), "1.0.0").await;
+            let release = release_id("api", "1.0.0");
+            set_property(ctx, &format!("deployed_release.{instance}"), &release).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_step_names_its_instance_only_when_it_is_not_the_product() {
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        for (instance, named) in [("api", ""), ("blue", "blue")] {
+            let step = restart_step(&mut ctx, "local", instance).await.unwrap();
+            assert_eq!(
+                (step.product.as_str(), step.instance.as_str()),
+                ("api", named)
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_rollback_names_its_instance_only_when_it_is_not_the_product() {
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        publish_release(&mut ctx, &root, "api", "0.9.0", SHELL).await;
+        for (instance, named) in [("api", ""), ("blue", "blue")] {
+            set_property(&mut ctx, &format!("deployed_prev.{instance}"), "0.9.0").await;
+            let step = rollback_step(&mut ctx, "local", instance).await.unwrap();
+            assert_eq!(
+                (step.product.as_str(), step.instance.as_str()),
+                ("api", named)
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_adoption_names_its_instance_only_when_it_is_not_the_product() {
+        use crate::software_executor::{
+            FakeSoftwareExecutor, SoftwareExecutorKind, SoftwareExecutors,
+        };
+        let (root, mut ctx) = planner().await;
+        let deploy = "[deploy]\ninstall = \"true\"\nexecutor = \"kubernetes-inprocess\"\ninstances = \"many\"\n";
+        publish_release(&mut ctx, &root, "api", "1.0.0", deploy).await;
+        follow(&mut ctx, "api", "1.0.0").await;
+        crate::environment::subscribe_instance(&mut ctx, "local", "api", "stable", Some("blue"))
+            .await
+            .unwrap();
+        let object = serde_json::json!({"replicas": 1});
+        let fake = FakeSoftwareExecutor::new();
+        fake.set_object("Deployment", "api", object.clone(), Some(object));
+        let executors = SoftwareExecutors::default().with_adapter(
+            SoftwareExecutorKind::KubernetesInProcess,
+            std::sync::Arc::new(fake),
+        );
+        for (instance, named) in [("api", ""), ("blue", "blue")] {
+            let step = adopt_step(&mut ctx, "local", "api@1.0.0", Some(instance), &executors)
+                .await
+                .unwrap();
+            assert_eq!(step.instance, named);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_deployed_instance_is_not_adopted_and_observed_nothing_without_evidence() {
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        let actor = crate::auth_context::test_management_context("adopt");
+        crate::catalog::promote(&mut ctx, &actor, "api@1.0.0", "stable")
+            .await
+            .unwrap();
+        subscribe(&mut ctx, "local", "api", "stable").await.unwrap();
+        let executors = crate::software_executor::SoftwareExecutors::default();
+        for adopted in ["api@1.0.0", "api@1.1.0"] {
+            let error = adopt_step(&mut ctx, "local", adopted, None, &executors)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("already recorded as deployed at 1.0.0"),
+                "{error}"
+            );
+        }
+
+        let env = crate::environment::environment(&mut ctx, "local")
+            .await
+            .unwrap();
+        let observed = observed_for(&mut ctx, "local", &env, "api").await.unwrap();
+        assert_eq!(observed, BTreeMap::new());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_rollback_that_breaks_a_running_dependent_is_refused() {
+        let (root, mut ctx) = planner().await;
+        for (product, version, contract) in [
+            ("db", "1.0.0", "provides]\ndatabase = \"1.0.0\""),
+            ("db", "2.0.0", "provides]\ndatabase = \"2.0.0\""),
+            ("app", "1.0.0", "requires]\ndatabase = \"2.0.0\""),
+        ] {
+            let pin = "a".repeat(40);
+            let rest = format!(
+                "{SHELL}[compatibility]\nversion = 1\nmax_evidence_age_ms = 60000\n[compatibility.components.main.pin]\nkind = \"revision\"\nvalue = \"{pin}\"\n[compatibility.components.main.{contract}\n"
+            );
+            publish_release(&mut ctx, &root, product, version, &rest).await;
+        }
+        set_property(&mut ctx, "deployed.app", "1.0.0").await;
+        set_property(&mut ctx, "deployed.db", "2.0.0").await;
+        set_property(&mut ctx, "deployed_prev.db", "1.0.0").await;
+        let error = rollback_step(&mut ctx, "local", "db")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("installed dependent app"), "{error}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn sealed_values_are_rewrapped_or_reported_as_unopenable() {
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        for instance in ["api", "blue"] {
+            // No wrap is left, so no recipient can open the value.
+            let records = serde_json::json!({"db/password": {
+                "sealed": {"format_version": 1, "ciphertext": "AA==", "wraps": []},
+                "digest": "sha256:value", "set_by": "operator", "set_at": 1,
+            }});
+            set_property(
+                &mut ctx,
+                &format!("sealed.{instance}"),
+                &records.to_string(),
+            )
+            .await;
+        }
+
+        let step = restart_step(&mut ctx, "local", "blue").await.unwrap();
+        assert_eq!(
+            unopenable_sealed_warnings(&mut ctx, "local", &[step])
+                .await
+                .unwrap(),
+            ["sealed blue db/password has no recipient key that can open it; set it again"]
+        );
+
+        let wrap = |key: &str, digest: &str| {
+            serde_json::from_value::<crate::sealed_secret::RecipientWrap>(serde_json::json!({
+                "secret": "db", "key": key, "digest": digest,
+                "wrap": {"fingerprint": "f", "encapsulated_key": "", "wrapped_key": ""},
+            }))
+            .unwrap()
+        };
+        let current = wrap("password", "sha256:value");
+        let recovered = BTreeMap::from([(
+            "blue".to_string(),
+            vec![
+                wrap("password", "sha256:older"),
+                wrap("other", "sha256:value"),
+                current.clone(),
+            ],
+        )]);
+        let recipient = format!("sha256:{}", "b".repeat(64));
+        let (steps, undeployed) = rewrap_steps(&mut ctx, "local", &recipient, &recovered)
+            .await
+            .unwrap();
+        assert!(undeployed.is_empty(), "{undeployed:?}");
+        let found: Vec<_> = steps
+            .iter()
+            .map(|step| {
+                let rewrap = step.rewrap.as_ref().unwrap();
+                (step.instance.as_str(), rewrap.recovered.as_slice())
+            })
+            .collect();
+        assert_eq!(found, [("", &[][..]), ("blue", &[current][..])]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reboot_needs_a_window_as_long_as_its_boot_deadline() {
+        use chrono::Datelike as _;
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        let step = restart_step(&mut ctx, "local", "api").await.unwrap();
+        require_boot_fits_window(&mut ctx, "local", &step, 7_200)
+            .await
+            .unwrap();
+        // The only window opens for an hour, days from now.
+        let day = (chrono::Utc::now() + chrono::Duration::days(4))
+            .weekday()
+            .number_from_monday();
+        let window =
+            crate::maintenance::Window::new("weekly", "UTC", vec![day], "12:00", 60).unwrap();
+        crate::maintenance::set(&mut ctx, "local", window)
+            .await
+            .unwrap();
+        require_boot_fits_window(&mut ctx, "local", &step, 3_600)
+            .await
+            .unwrap();
+        let error = require_boot_fits_window(&mut ctx, "local", &step, 3_601)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("is 3600s"), "{error}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_release_of_a_plan_needs_an_installed_executor_and_engine() {
+        use crate::software_executor::{
+            FakeSoftwareExecutor, SoftwareExecutorKind as Kind, SoftwareExecutors,
+        };
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        let template = restart_step(&mut ctx, "local", "api").await.unwrap();
+        let step = |product: &str| Step {
+            release_id: release_id(product, "1.0.0"),
+            product: product.into(),
+            action: Action::Install,
+            ..template.clone()
+        };
+        let executors = SoftwareExecutors::default().with_adapter(
+            Kind::Docker,
+            std::sync::Arc::new(FakeSoftwareExecutor::new()),
+        );
+        for (product, executor) in [("web", "docker"), ("job", "kubernetes-inprocess")] {
+            let rest = format!("{SHELL}executor = \"{executor}\"\n");
+            publish_release(&mut ctx, &root, product, "1.0.0", &rest).await;
+        }
+        refuse_unsupported_executors(&mut ctx, &executors, "local", &[step("web"), step("web")])
+            .await
+            .unwrap();
+        let error = refuse_unsupported_executors(
+            &mut ctx,
+            &executors,
+            "local",
+            &[step("web"), step("job")],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("job@1.0.0"), "{error}");
+
+        for (product, engine) in [("small", "llama.cpp"), ("large", "warp-drive")] {
+            let dir = root.join(product);
+            std::fs::create_dir_all(&dir).unwrap();
+            write_model_runtime_manifest(&dir, "1.0.0", 1, "q4");
+            let raw = std::fs::read_to_string(dir.join("tenkai.toml")).unwrap();
+            let raw = raw
+                .replace("qwen-coder", product)
+                .replace("engine = \"llama.cpp\"", &format!("engine = \"{engine}\""));
+            let rest = raw.split_once("version = \"1.0.0\"\n").unwrap().1;
+            publish_release(&mut ctx, &root, product, "1.0.0", rest).await;
+        }
+        let error = refuse_unsupported_engines(
+            &mut ctx,
+            &executors,
+            "local",
+            &[step("small"), step("large")],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("large@1.0.0"), "{error}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_product_keeps_its_executor_across_an_upgrade() {
+        use crate::software_executor::SoftwareExecutors;
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        let docker = format!("{SHELL}executor = \"docker\"\n");
+        publish_release(&mut ctx, &root, "api", "2.0.0", &docker).await;
+        publish_release(&mut ctx, &root, "api", "3.0.0", SHELL).await;
+        let restart = restart_step(&mut ctx, "local", "api").await.unwrap();
+        let upgrade = |version: &str| Step {
+            release_id: release_id("api", version),
+            action: Action::Upgrade,
+            to: version.into(),
+            ..restart.clone()
+        };
+        let executors = SoftwareExecutors::default();
+        for step in [&restart, &upgrade("3.0.0")] {
+            require_same_executor(&mut ctx, &executors, step)
+                .await
+                .unwrap();
+        }
+        let error = require_same_executor(&mut ctx, &executors, &upgrade("2.0.0"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("a product keeps one executor"), "{error}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_plan_shows_the_preset_of_each_product_once() {
+        let (root, mut ctx) = planner().await;
+        let preset = format!(
+            "{SHELL}[config.overlay.replicas]\ntype = \"integer\"\n[config.presets.large]\nreplicas = \"5\"\n"
+        );
+        for product in ["api", "web", "plain"] {
+            publish_release(&mut ctx, &root, product, "1.0.0", &preset).await;
+            set_property(&mut ctx, &format!("deployed.{product}"), "1.0.0").await;
+        }
+        for product in ["api", "web"] {
+            set_property(&mut ctx, &format!("preset.{product}"), "large").await;
+        }
+        let mut steps = Vec::new();
+        for product in ["api", "api", "plain", "web"] {
+            steps.push(restart_step(&mut ctx, "local", product).await.unwrap());
+        }
+        let env = crate::environment::environment(&mut ctx, "local")
+            .await
+            .unwrap();
+        let views = config_presets(&mut ctx, &env, &steps).await.unwrap();
+        let products: Vec<_> = views.iter().map(|view| view.product.as_str()).collect();
+        assert_eq!(products, ["api", "web"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Point `stable` at `product`@`version` and subscribe `local` to it.
+    async fn follow(ctx: &mut Ctx, product: &str, version: &str) {
+        let actor = crate::auth_context::test_management_context("follow");
+        crate::catalog::promote(ctx, &actor, &format!("{product}@{version}"), "stable")
+            .await
+            .unwrap();
+        subscribe(ctx, "local", product, "stable").await.unwrap();
+    }
+
+    fn step_order(plan: &Plan) -> Vec<(&str, Action)> {
+        plan.steps
+            .iter()
+            .map(|step| (step.instance_name(), step.action))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_runtime_agent_goes_last_and_a_restart_keeps_its_place() {
+        let (root, mut ctx) = planner().await;
+        let agent = crate::runtime_self_upgrade::SELF_PRODUCT;
+        for product in ["api", "web", agent] {
+            publish_release(&mut ctx, &root, product, "1.0.0", SHELL).await;
+            follow(&mut ctx, product, "1.0.0").await;
+        }
+        let removable = format!("{SHELL}uninstall = \"true\"\n");
+        publish_release(&mut ctx, &root, "old", "1.0.0", &removable).await;
+        for product in ["api", "old"] {
+            crate::environment::reconcile_deployment(&mut ctx, "local", product, Some("1.0.0"))
+                .await
+                .unwrap();
+        }
+        set_environment_overlay(&mut ctx, "local", "api", "region", "eu")
+            .await
+            .unwrap();
+        let plan = crate::plan::create(&mut ctx, "local").await.unwrap();
+        assert_eq!(
+            step_order(&plan),
+            [
+                ("api", Action::Restart),
+                ("web", Action::Install),
+                ("old", Action::Remove),
+                (agent, Action::Install),
+            ]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dependent_restarts_after_it_lost_an_optional_provider() {
+        let (root, mut ctx) = planner().await;
+        for (product, contract) in [
+            (
+                "app",
+                "requires]\ndatabase = { minimum = \"1.0.0\", optional = true }",
+            ),
+            ("db", "provides]\ndatabase = \"1.0.0\""),
+        ] {
+            let pin = "a".repeat(40);
+            let rest = format!(
+                "{SHELL}uninstall = \"true\"\n[compatibility]\nversion = 2\nmax_evidence_age_ms = 60000\n[compatibility.components.{product}.pin]\nkind = \"revision\"\nvalue = \"{pin}\"\n[compatibility.components.{product}.{contract}\n"
+            );
+            publish_release(&mut ctx, &root, product, "1.0.0", &rest).await;
+            let raw = format!("[product]\nname = \"{product}\"\nversion = \"1.0.0\"\n{rest}");
+            let database = BTreeMap::from([("database".into(), "1.0.0".into())]);
+            let (requires, provides) = if product == "app" {
+                (database, BTreeMap::new())
+            } else {
+                (BTreeMap::new(), database)
+            };
+            let digest = crate::manifest::digest(&raw);
+            let evidence =
+                compat_evidence(digest, product, &pin, requires, provides, BTreeMap::new());
+            crate::software_compatibility::record_evidence(&mut ctx, "local", evidence)
+                .await
+                .unwrap();
+            crate::environment::reconcile_deployment(&mut ctx, "local", product, Some("1.0.0"))
+                .await
+                .unwrap();
+        }
+        follow(&mut ctx, "app", "1.0.0").await;
+        let plan = crate::plan::create(&mut ctx, "local").await.unwrap();
+        assert_eq!(
+            step_order(&plan),
+            [("db", Action::Remove), ("app", Action::Restart)]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pace_holds_only_upgrades_on_its_own_channel() {
+        let (root, mut ctx) = planner().await;
+        for product in ["api", "lib", "web"] {
+            for version in ["1.0.0", "1.1.0"] {
+                publish_release(&mut ctx, &root, product, version, SHELL).await;
+            }
+            follow(&mut ctx, product, "1.0.0").await;
+        }
+        for product in ["api", "lib"] {
+            crate::environment::reconcile_deployment(&mut ctx, "local", product, Some("1.0.0"))
+                .await
+                .unwrap();
+        }
+        for product in ["api", "web"] {
+            crate::upgrade_pace::configure(&mut ctx, product, "stable", Some(10_800_000))
+                .await
+                .unwrap();
+        }
+        let actor = crate::auth_context::test_management_context("pace");
+        for product in ["api", "lib", "web"] {
+            crate::catalog::promote(&mut ctx, &actor, &format!("{product}@1.1.0"), "stable")
+                .await
+                .unwrap();
+        }
+        let plan = crate::plan::create(&mut ctx, "local").await.unwrap();
+        assert_eq!(
+            step_order(&plan),
+            [("lib", Action::Upgrade), ("web", Action::Install)]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn observed_drift_is_stored_and_an_unknown_instance_is_not_stopped() {
+        let (root, mut ctx) = planner().await;
+        deployed_twice(&mut ctx, &root).await;
+        let mut observed = crate::environment::environment(&mut ctx, "local")
+            .await
+            .unwrap();
+        observed
+            .properties
+            .insert("spec_drift.api".into(), "seen".into());
+        persist_spec_drift(
+            &mut ctx,
+            "local",
+            &observed,
+            &BTreeSet::from(["api".into()]),
+        )
+        .await
+        .unwrap();
+        let stored = crate::environment::environment(&mut ctx, "local")
+            .await
+            .unwrap();
+        assert_eq!(stored.properties["spec_drift.api"], "seen");
+
+        for (health, stoppable) in [("healthy", true), ("unknown", false)] {
+            set_property(&mut ctx, "deployment_health.api", health).await;
+            let step = stop_step(&mut ctx, "local", "api", "maintenance").await;
+            assert_eq!(step.is_ok(), stoppable, "{health}: {step:?}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_restore_accepts_the_provider_an_earlier_step_installed() {
+        let (root, mut ctx) = planner().await;
+        let pin = "a".repeat(40);
+        let database = BTreeMap::from([("database".to_string(), "1.0.0".to_string())]);
+        for (product, contract) in [
+            (
+                "app",
+                "requires]\ndatabase = { minimum = \"1.0.0\", optional = true }",
+            ),
+            ("db", "provides]\ndatabase = \"1.0.0\""),
+        ] {
+            for version in ["1.0.0", "1.1.0"] {
+                let rest = format!(
+                    "{SHELL}[deploy.identity]\ncertificate = \"both\"\nreload = \"restart\"\n[compatibility]\nversion = 2\nmax_evidence_age_ms = 60000\n[compatibility.components.{product}.pin]\nkind = \"revision\"\nvalue = \"{pin}\"\n[compatibility.components.{product}.{contract}\n"
+                );
+                publish_release(&mut ctx, &root, product, version, &rest).await;
+                let raw =
+                    format!("[product]\nname = \"{product}\"\nversion = \"{version}\"\n{rest}");
+                let (requires, provides) = if product == "app" {
+                    (database.clone(), BTreeMap::new())
+                } else {
+                    (BTreeMap::new(), database.clone())
+                };
+                let digest = crate::manifest::digest(&raw);
+                let evidence =
+                    compat_evidence(digest, product, &pin, requires, provides, BTreeMap::new());
+                crate::software_compatibility::record_evidence(&mut ctx, "local", evidence)
+                    .await
+                    .unwrap();
+            }
+        }
+        let sealing = root.join("sealing");
+        std::fs::create_dir_all(&sealing).unwrap();
+        let key = crate::sealing_key::SealingKey::open_or_generate(&sealing).unwrap();
+        let now = crate::now_millis() / 1000;
+        let issuer = crate::identity_issuer::generate("local", 1, key.public(), now).unwrap();
+        let issuer = serde_json::to_string(&issuer).unwrap();
+        set_property(&mut ctx, "identity_issuer", &issuer).await;
+        crate::environment::reconcile_deployment(&mut ctx, "local", "app", Some("1.0.0"))
+            .await
+            .unwrap();
+        for product in ["db", "app"] {
+            follow(&mut ctx, product, "1.1.0").await;
+        }
+        let plan = crate::plan::create(&mut ctx, "local").await.unwrap();
+        assert_eq!(
+            step_order(&plan),
+            [("db", Action::Install), ("app", Action::Upgrade)]
+        );
+        let restore = plan.steps[1].restore_identity.as_ref().unwrap();
+        assert_eq!(
+            restore.peers.servers,
+            BTreeMap::from([(
+                "database".to_string(),
+                crate::workload_identity::uri("local", "db")
+            )])
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn reconcile_observes_each_instance_and_restarts_an_absent_one() {
+        use crate::software_executor::{
+            SoftwareApplyRequest, SoftwareExecutor, SoftwareExecutorKind, SoftwareExecutors,
+            SoftwareObserveStatus,
+        };
+        /// A target where only the instance `blue` still runs.
+        struct OnlyBlue;
+        impl SoftwareExecutor for OnlyBlue {
+            fn apply(&self, _: &SoftwareApplyRequest) -> Result<()> {
+                Ok(())
+            }
+            fn remove(&self, _: &SoftwareApplyRequest) -> Result<()> {
+                Ok(())
+            }
+            fn observe(&self, request: &SoftwareApplyRequest) -> Result<SoftwareObserveStatus> {
+                Ok(match request.instance.as_str() {
+                    "blue" => SoftwareObserveStatus::Present,
+                    "" => SoftwareObserveStatus::Absent,
+                    other => bail!("unexpected instance {other}"),
+                })
+            }
+            fn observe_spec_drift(
+                &self,
+                request: &SoftwareApplyRequest,
+            ) -> Result<crate::spec_drift::SpecDriftView> {
+                Ok(crate::spec_drift::SpecDriftView {
+                    status: format!("seen {}", request.instance_name()),
+                    objects: Vec::new(),
+                })
+            }
+        }
+        let (root, mut ctx) = planner().await;
+        let deploy = "[deploy]\ninstall = \"true\"\nexecutor = \"kubernetes-inprocess\"\ninstances = \"many\"\n";
+        publish_release(&mut ctx, &root, "api", "1.0.0", deploy).await;
+        follow(&mut ctx, "api", "1.0.0").await;
+        crate::environment::subscribe_instance(&mut ctx, "local", "api", "stable", Some("blue"))
+            .await
+            .unwrap();
+        for instance in ["api", "blue"] {
+            set_property(&mut ctx, &format!("deployed.{instance}"), "1.0.0").await;
+            let release = release_id("api", "1.0.0");
+            set_property(&mut ctx, &format!("deployed_release.{instance}"), &release).await;
+        }
+        let executors = SoftwareExecutors::default().with_adapter(
+            SoftwareExecutorKind::KubernetesInProcess,
+            std::sync::Arc::new(OnlyBlue),
+        );
+        let policy = ConvergencePolicy::reconcile();
+        let (inputs, steps, _) =
+            compute_snapshot_with_policy(&mut ctx, "local", policy, &executors, None)
+                .await
+                .unwrap();
+        let restarted: Vec<_> = steps.iter().map(|step| step.instance_name()).collect();
+        assert_eq!(restarted, ["api"]);
+        let mut named: Vec<_> = inputs.iter().map(|input| input.instance.as_str()).collect();
+        named.sort_unstable();
+        assert_eq!(named, ["", "blue"]);
+        let env = crate::environment::environment(&mut ctx, "local")
+            .await
+            .unwrap();
+        for instance in ["api", "blue"] {
+            let drift = &env.properties[&format!("spec_drift.{instance}")];
+            assert!(drift.contains(&format!("seen {instance}")), "{drift}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_software_release_held_for_a_contract_does_not_hold_routing() {
+        let (root, mut ctx) = planner().await;
+        let raw = publish_compat_release(
+            &mut ctx,
+            &root,
+            "app",
+            "[compatibility.components.app.requires]\ndatabase = \"1.0.0\"\n",
+        )
+        .await;
+        let evidence = compat_evidence(
+            crate::manifest::digest(&raw),
+            "app",
+            &"a".repeat(40),
+            BTreeMap::from([("database".into(), "1.0.0".into())]),
+            BTreeMap::new(),
+            BTreeMap::from([("database".into(), "0.9.0".into())]),
+        );
+        crate::software_compatibility::record_evidence(&mut ctx, "local", evidence)
+            .await
+            .unwrap();
+        let routing_dir = root.join("routes-1.0.0");
+        std::fs::create_dir_all(&routing_dir).unwrap();
+        std::fs::write(
+            routing_dir.join("routing.json"),
+            include_str!("../../examples/routing-local/routing.json"),
+        )
+        .unwrap();
+        let routing = "kind = \"routing_config\"\n[routing]\nconfig = \"routing.json\"\nallowed_providers = [\"local\"]\n";
+        publish_release(&mut ctx, &root, "routes", "1.0.0", routing).await;
+        for product in ["app", "routes"] {
+            follow(&mut ctx, product, "1.0.0").await;
+        }
+        let plan = create_for_reconcile(&mut ctx, "local").await.unwrap();
+        assert_eq!(step_order(&plan), [("routes", Action::Install)]);
+
+        set_property(&mut ctx, "deployed.app", "1.0.0").await;
+        let env = crate::environment::environment(&mut ctx, "local")
+            .await
+            .unwrap();
+        let observed = observed_for(&mut ctx, "local", &env, "app").await.unwrap();
+        assert_eq!(
+            observed,
+            BTreeMap::from([("database".into(), "0.9.0".into())])
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_retry_plans_only_the_held_release() {
+        let (root, mut ctx) = planner().await;
+        for product in ["api", "web"] {
+            publish_release(&mut ctx, &root, product, "1.0.0", SHELL).await;
+            follow(&mut ctx, product, "1.0.0").await;
+        }
+        let held = release_id("api", "1.0.0");
+        create_for_held_target(&mut ctx, "local", "api", &held)
+            .await
+            .unwrap();
+        for (product, release) in [("web", held), ("api", release_id("api", "2.0.0"))] {
+            let error = create_for_held_target(&mut ctx, "local", product, &release)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("did not include held"), "{error}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_steps_of_the_plan_are_ranked_and_a_rerender_follows_its_provider() {
+        let ranks = name_ordered_ranks(&BTreeSet::from(["app"]), &[("db", "app")]);
+        assert_eq!(ranks, BTreeMap::from([("app".to_string(), 0)]));
+
+        let overlay = [("db".to_string(), "app".to_string(), "database".to_string())];
+        let check = |ordered: &[(&str, Action)]| {
+            refuse_inverted_contract_order(ordered, &[], &[], &overlay, &BTreeSet::new())
+        };
+        check(&[("db", Action::Install), ("app", Action::Restart)]).unwrap();
+        let error = check(&[("app", Action::Restart), ("db", Action::Install)])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("re-render"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn namespaces_are_created_before_the_releases_and_deleted_after_them() {
+        use crate::cluster_namespace::{APPLIED_PROPERTY, DECLARED_PROPERTY, DELETES_PROPERTY};
+        let (root, mut ctx) = planner().await;
+        publish_release(&mut ctx, &root, "api", "1.0.0", SHELL).await;
+        follow(&mut ctx, "api", "1.0.0").await;
+        set_property(&mut ctx, DECLARED_PROPERTY, "{\"new\": {}}").await;
+        set_property(&mut ctx, APPLIED_PROPERTY, "{\"gone\": {}}").await;
+        set_property(&mut ctx, DELETES_PROPERTY, "[\"gone\"]").await;
+        let plan = crate::plan::create(&mut ctx, "local").await.unwrap();
+        let actions: Vec<_> = plan.steps.iter().map(|step| step.action).collect();
+        assert_eq!(
+            actions,
+            [
+                Action::CreateClusterNamespace,
+                Action::Install,
+                Action::DeleteClusterNamespace
+            ]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_provider_keeps_a_caller_that_has_not_moved() {
+        let uri = |instance: &str| crate::workload_identity::uri("local", instance);
+        let mut env = crate::pb::record::Object::default();
+        let mut grant = |instance: &str, servers: &[(&str, &str)], callers: &[&str]| {
+            let peers = crate::workload_identity::Peers {
+                servers: servers
+                    .iter()
+                    .map(|(contract, provider)| (contract.to_string(), uri(provider)))
+                    .collect(),
+                clients: BTreeMap::from([(
+                    "database".to_string(),
+                    callers.iter().map(|caller| uri(caller)).collect(),
+                )]),
+            };
+            env.properties.insert(
+                format!(
+                    "{}{instance}",
+                    crate::dependency_document::APPLIED_PEERS_PREFIX
+                ),
+                serde_json::to_string(&peers).unwrap(),
+            );
+        };
+        grant("db", &[], &["moved", "stepping", "still"]);
+        grant("moved", &[("database", "db-b")], &[]);
+        grant("still", &[("database", "db")], &[]);
+        let mut graph = BTreeMap::new();
+        assert!(retain_unmoved_callers(
+            "local",
+            &env,
+            &BTreeSet::from(["stepping"]),
+            &mut graph
+        ));
+        assert_eq!(
+            graph["db"].clients["database"],
+            BTreeSet::from([uri("stepping"), uri("still")])
+        );
+    }
+
+    #[test]
+    fn a_provider_never_goes_down_before_its_dependent() {
+        let edges = vec![("db".to_string(), "app".to_string(), "database".to_string())];
+        let check = |ordered: &[(&str, Action)]| {
+            refuse_inverted_contract_order(ordered, &[], &edges, &[], &BTreeSet::new())
+        };
+        check(&[("app", Action::Remove), ("db", Action::Remove)]).unwrap();
+        let err = check(&[("db", Action::Remove), ("app", Action::Remove)])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("app must precede db"), "{err}");
+    }
+
+    #[test]
+    fn only_a_binding_to_an_offering_instance_is_a_contract_edge() {
+        let profiles = BTreeMap::from([
+            ("app".into(), test_profile(&[("database", "1.0.0")], &[])),
+            ("cache".into(), test_profile(&[], &[])),
+            ("db".into(), test_profile(&[], &[("database", "1.0.0")])),
+        ]);
+        let edges = |bound: &str| {
+            let mut bindings = crate::environment_bindings::EnvironmentBindings::default();
+            bindings.insert("app", "database", bound);
+            cross_release_contract_edges(&profiles, &bindings)
+        };
+        assert_eq!(
+            edges("db"),
+            [("db".into(), "app".into(), "database".into())]
+        );
+        for bound in [crate::environment_bindings::OBSERVED_INSTANCE, "cache"] {
+            assert_eq!(edges(bound), [], "{bound}");
+        }
+    }
+
+    #[test]
+    fn a_dirty_host_starts_from_the_deployed_side() {
+        let side = |version: &str| serde_json::json!({"version": version, "manifest_digest": "0"});
+        let record = serde_json::from_value(serde_json::json!({
+            "schema": "", "environment": "prod", "product": "os", "generation": 2,
+            "state": "dirty", "from": side("1.0.0"), "to": side("2.0.0"),
+        }))
+        .unwrap();
+        for (deployed, source) in [
+            (Some("2.0.0"), "2.0.0"),
+            (Some("1.0.0"), "1.0.0"),
+            (Some("3.0.0"), "1.0.0"),
+            (None, "1.0.0"),
+        ] {
+            assert_eq!(host_source(&record, deployed).as_deref(), Some(source));
+        }
     }
 
     #[test]
@@ -5178,6 +6139,19 @@ mod tests {
             "{blocked:?}"
         );
 
+        // Deployed at its head it needs no choice; an upgrade still does.
+        set_property(&mut ctx, "deployed.app", "1.0.0").await;
+        crate::plan::create(&mut ctx, "local").await.unwrap();
+        set_property(&mut ctx, "deployed.app", "0.9.0").await;
+        let upgrade = crate::plan::create(&mut ctx, "local").await.unwrap_err();
+        assert!(
+            upgrade.is::<crate::software_compatibility::CompatibilityBlocked>(),
+            "{upgrade:#}"
+        );
+        crate::environment::reconcile_deployment(&mut ctx, "local", "app", None)
+            .await
+            .unwrap();
+
         let held = crate::plan::create_for_reconcile(&mut ctx, "local")
             .await
             .unwrap();
@@ -5800,6 +6774,22 @@ mod tests {
             refused.to_string().contains("needs db-b to admit it"),
             "{refused:#}"
         );
+        // Nor does an earlier step of the provider it leaves.
+        let mut both = Vec::new();
+        for instance in ["db-a", "app"] {
+            both.push(
+                crate::plan::restart_step(&mut ctx, "local", instance)
+                    .await
+                    .unwrap(),
+            );
+        }
+        let refused = crate::plan::create_from_steps(&mut ctx, "local", both)
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("needs db-b to admit it"),
+            "{refused:#}"
+        );
         let rebound = crate::plan::create(&mut ctx, "local").await.unwrap();
         assert_eq!(
             peers(&rebound),
@@ -5918,6 +6908,8 @@ mod tests {
         )
         .await
         .unwrap();
+        publish_release(&mut ctx, &root, "web", "1.0.0", SHELL).await;
+        follow(&mut ctx, "web", "1.0.0").await;
         let plan = crate::plan::create(&mut ctx, "local").await.unwrap();
         let steps: Vec<_> = plan
             .steps
@@ -5926,7 +6918,11 @@ mod tests {
             .collect();
         assert_eq!(
             steps,
-            vec![("db", Action::Install), ("app", Action::Restart)],
+            vec![
+                ("db", Action::Install),
+                ("app", Action::Restart),
+                ("web", Action::Install)
+            ],
             "{steps:?}"
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -6084,6 +7080,20 @@ mod tests {
                 .map(|entry| (entry.product.as_str(), entry.action))
                 .collect::<Vec<_>>(),
         );
+        // A host release is never restarted for a changed document.
+        let mut host_follow_up = Vec::new();
+        schedule_dependency_rerenders(
+            &mut ctx,
+            "local",
+            &mut host_follow_up,
+            &installed_profiles,
+            &BTreeMap::new(),
+            &remaining_env,
+            &std::collections::HashSet::from(["app".to_string()]),
+        )
+        .await
+        .unwrap();
+        assert!(host_follow_up.is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
