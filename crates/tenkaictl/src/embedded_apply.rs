@@ -286,15 +286,12 @@ pub(crate) async fn run_plan(
         }
         let status = o.classified_status()?;
         failed |= !status.is_success();
-        println!(
-            "{}",
-            step_line(
-                status,
-                &crate::output::instance_label(&o.step.product, &o.step.instance),
-                &o.step.to,
-                &o.detail
-            )
-        );
+        let label = crate::output::instance_label(&o.step.product, &o.step.instance);
+        if o.is_skipped() {
+            println!("  {:<9} {label:<24} {}", "skipped", o.detail);
+            continue;
+        }
+        println!("{}", step_line(status, &label, &o.step.to, &o.detail));
     }
     if failed {
         if result_context.output == OutputFormat::JsonV1 {

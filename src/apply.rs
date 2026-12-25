@@ -10,6 +10,7 @@ use crate::routing::RoutingConfigExecutor as _;
 use anyhow::{Context as _, Result, bail};
 
 mod cancel;
+mod continuation;
 mod execution_admission;
 mod execution_attempt;
 mod execution_lease;
@@ -307,6 +308,7 @@ async fn execute_locked(
         Vec::new()
     };
     let mut completion = plan_completion::ExecutionCompletion::new();
+    let mut failed = continuation::FailedSteps::default();
     let mut remaining = steps.into_iter();
 
     while let Some(step) = remaining.next() {
@@ -335,6 +337,10 @@ async fn execute_locked(
             );
             break;
         }
+        if let Some(detail) = failed.skip(ctx, &step).await {
+            completion.skip(step, &detail);
+            continue;
+        }
         let adapters = TargetAdapters {
             software: options.software_executors,
             model_runtime: options.model_runtime_executor,
@@ -352,6 +358,13 @@ async fn execute_locked(
                     if is_execution_fence_lost(&error) {
                         return Err(error);
                     }
+                    if !failed.is_empty() {
+                        // An error would hide the steps that ran and failed
+                        // before this one, so it is reported beside them.
+                        let detail = continuation::skip_detail(step.instance_name(), None);
+                        completion.stop(step, error.to_string(), remaining, &detail);
+                        break;
+                    }
                     plan_completion::fail(
                         ctx,
                         lease,
@@ -363,7 +376,22 @@ async fn execute_locked(
                     return Err(error);
                 }
             };
-        match completion.record(outcome) {
+        // Whoever interrupted a deployment command stopped the whole apply.
+        let interrupted = crate::terminal_outcome::names_interruption(&outcome.detail);
+        let recorded = match completion.record(outcome) {
+            Ok(PlanState::Failed) if interrupted => {
+                completion.skip_remaining(
+                    remaining,
+                    &continuation::skip_detail(step.instance_name(), None),
+                    "",
+                );
+                break;
+            }
+            Ok(PlanState::Failed) => failed.failed(ctx, &env, &step).await.map(|()| false),
+            Ok(state) => Ok(state != PlanState::Succeeded),
+            Err(error) => Err(error),
+        };
+        match recorded {
             Ok(true) => break,
             Ok(false) => {}
             Err(error) => {

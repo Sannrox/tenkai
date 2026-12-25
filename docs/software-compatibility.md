@@ -111,9 +111,11 @@ operational store and does not expire. Planning, apply, restart, and rollback
 all use it. A contract offered both by a deployed release and by an observation,
 or by several deployed releases, is ambiguous until a binding selects one.
 A provider the same plan installs or upgrades counts too: with a new provider
-and its dependents subscribed, one plan installs them all, providers first. A
-failed step stops the plan, and each release is checked again right before it is
-deployed, so a provider that fails leaves its dependents undeployed. Two
+and its dependents subscribed, one plan installs them all, providers first. When
+a provider's step fails, the steps that depend on it are skipped, and each
+release is checked again right before it is deployed, so a provider that fails
+leaves its dependents undeployed (see
+[after a failed step](management-lifecycle.md#after-a-failed-step)). Two
 providers in one plan are ambiguous like two deployed ones. A provider whose
 step cannot run before the dependent's does not count: one that is held, paced,
 stopped or refused, one going back a version, the runtime agent's own release,

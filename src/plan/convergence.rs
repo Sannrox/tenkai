@@ -1809,7 +1809,7 @@ async fn compute_snapshot_with_policy(
     // Enforce model_runtime ↔ routing_config rollout order (see docs). The
     // runtime agent's own release always runs last: switching restarts the
     // agent, so nothing may follow it in the plan (#685). Host releases run
-    // first: a plan stops at its first failed step, and releases in a cluster
+    // first: nothing runs after a failed host step, and releases in a cluster
     // a host release installs fail closed until it exists (ADR 0041 section
     // 4), so a host step sorted after them would never run. Contract edges
     // (ADR 0043 §3) order providers before dependents, and reverse that for

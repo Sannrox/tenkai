@@ -540,11 +540,13 @@ impl Outcome {
         Ok(self.classified_status()?.plan_state())
     }
 
-    /// A step a cancel stopped before it ran. Stored as `failed` so older
-    /// releases still read it; only the wire result names it `skipped`.
-    pub(crate) fn is_cancel_skipped(&self) -> bool {
+    /// A step that never ran, because of a cancel or an earlier failure.
+    /// Stored as `failed` so older releases still read it; only results name
+    /// it `skipped`. A step that ran and failed has a cause.
+    pub fn is_skipped(&self) -> bool {
         self.status == StepOutcomeStatus::Failed.as_str()
-            && self.detail == super::cancel::skip_detail()
+            && self.cause.is_none()
+            && self.detail.starts_with(super::continuation::SKIP_PREFIX)
     }
 
     pub(crate) fn is_gate_blocked(&self) -> anyhow::Result<bool> {

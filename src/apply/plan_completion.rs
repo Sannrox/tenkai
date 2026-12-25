@@ -18,14 +18,45 @@ impl ExecutionCompletion {
         }
     }
 
-    /// Record one Step result and return whether Plan execution must stop.
-    pub(super) fn record(&mut self, outcome: Outcome) -> Result<bool> {
-        self.terminal_state = outcome.plan_state()?;
-        if self.terminal_state != PlanState::Succeeded {
-            self.detail = outcome.detail.clone();
-        }
+    /// Record one Step result and return the Plan state it alone leads to.
+    /// The first Step that does not succeed classifies the Plan.
+    pub(super) fn record(&mut self, outcome: Outcome) -> Result<PlanState> {
+        let state = outcome.plan_state()?;
+        self.end_as(state, &outcome.detail);
         self.outcomes.push(outcome);
-        Ok(self.terminal_state != PlanState::Succeeded)
+        Ok(state)
+    }
+
+    fn end_as(&mut self, state: PlanState, detail: &str) {
+        if self.terminal_state == PlanState::Succeeded {
+            self.terminal_state = state;
+            self.detail = detail.into();
+        }
+    }
+
+    /// Record a Step that must not run because an earlier one failed.
+    pub(super) fn skip(&mut self, step: Step, detail: &str) {
+        // Nothing ran, so there is no deployment cause to classify.
+        self.outcomes.push(Outcome::recorded(
+            step,
+            StepOutcomeStatus::Failed,
+            detail,
+            None,
+            None,
+        ));
+    }
+
+    /// Record the error that stops the Plan at `step`, and skip `remaining`.
+    pub(super) fn stop(
+        &mut self,
+        step: Step,
+        error: String,
+        remaining: impl IntoIterator<Item = Step>,
+        skip_detail: &str,
+    ) {
+        self.outcomes
+            .push(Outcome::new(step, StepOutcomeStatus::Failed, error.clone()));
+        self.skip_remaining(remaining, skip_detail, &error);
     }
 
     pub(super) fn all_succeeded(&self) -> bool {
@@ -37,7 +68,7 @@ impl ExecutionCompletion {
             })
     }
 
-    /// Record remaining steps as skipped after a matching apply cancel.
+    /// Record remaining steps as skipped, after a cancel or an error.
     pub(super) fn skip_remaining(
         &mut self,
         steps: impl IntoIterator<Item = Step>,
@@ -45,17 +76,9 @@ impl ExecutionCompletion {
         plan_detail: &str,
     ) {
         for step in steps {
-            // Nothing ran, so there is no deployment cause to classify.
-            self.outcomes.push(Outcome::recorded(
-                step,
-                StepOutcomeStatus::Failed,
-                skip_detail,
-                None,
-                None,
-            ));
+            self.skip(step, skip_detail);
         }
-        self.terminal_state = PlanState::Failed;
-        self.detail = plan_detail.into();
+        self.end_as(PlanState::Failed, plan_detail);
     }
 
     /// Persist the terminal state and return the collected Step outcomes.
@@ -251,34 +274,50 @@ mod tests {
     }
 
     #[test]
-    fn completion_stops_on_blocked_and_preserves_detail() {
-        let mut completion = ExecutionCompletion::new();
-
-        assert!(
-            !completion
-                .record(outcome(StepOutcomeStatus::Succeeded, ""))
-                .unwrap()
-        );
-        assert!(
-            completion
-                .record(outcome(StepOutcomeStatus::Blocked, "gate denied"))
-                .unwrap()
-        );
-        assert_eq!(completion.terminal_state, PlanState::Blocked);
-        assert_eq!(completion.detail, "gate denied");
-        assert_eq!(completion.outcomes.len(), 2);
+    fn the_first_step_that_does_not_succeed_classifies_the_plan() {
+        for (status, state) in [
+            (StepOutcomeStatus::Blocked, PlanState::Blocked),
+            (StepOutcomeStatus::Failed, PlanState::Failed),
+            (StepOutcomeStatus::RolledBack, PlanState::Failed),
+        ] {
+            let mut completion = ExecutionCompletion::new();
+            for (status, detail) in [
+                (StepOutcomeStatus::Succeeded, ""),
+                (status, "first"),
+                (StepOutcomeStatus::Succeeded, ""),
+                (StepOutcomeStatus::Failed, "second"),
+            ] {
+                completion.record(outcome(status, detail)).unwrap();
+            }
+            assert_eq!(completion.terminal_state, state);
+            assert_eq!(completion.detail, "first");
+            assert_eq!(completion.outcomes.len(), 4);
+            assert!(!completion.all_succeeded());
+        }
     }
 
     #[test]
-    fn completion_treats_non_success_as_failure() {
+    fn an_error_after_a_failure_keeps_every_step_and_the_first_cause() {
+        let step = || outcome(StepOutcomeStatus::Succeeded, "").step;
         let mut completion = ExecutionCompletion::new();
+        completion
+            .record(outcome(StepOutcomeStatus::Failed, "first"))
+            .unwrap();
 
-        assert!(
-            completion
-                .record(outcome(StepOutcomeStatus::RolledBack, "activation failed"))
-                .unwrap()
+        completion.stop(
+            step(),
+            "refused".into(),
+            [step()],
+            &continuation::skip_detail("api", None),
         );
-        assert_eq!(completion.terminal_state, PlanState::Failed);
-        assert_eq!(completion.detail, "activation failed");
+
+        assert_eq!(completion.detail, "first");
+        let skipped: Vec<_> = completion
+            .outcomes
+            .iter()
+            .map(Outcome::is_skipped)
+            .collect();
+        assert_eq!(skipped, [false, false, true]);
+        assert_eq!(completion.outcomes[1].detail, "refused");
     }
 }
