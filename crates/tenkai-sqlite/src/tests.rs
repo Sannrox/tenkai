@@ -3,6 +3,8 @@ use super::*;
 mod contention;
 mod feedback;
 mod fencing;
+#[cfg(target_os = "linux")]
+mod legacy_import_memory;
 mod lifecycle;
 mod migrations;
 mod premigration;

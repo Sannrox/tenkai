@@ -1,5 +1,5 @@
 use super::*;
-use crate::EmbeddedStore;
+use crate::legacy::EmbeddedStore;
 use prost::Message;
 use std::collections::HashMap;
 use tenkai::ontology::plan_id;

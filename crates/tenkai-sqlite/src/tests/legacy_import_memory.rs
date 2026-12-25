@@ -2,14 +2,34 @@
 //!
 //! The legacy import used to read every `embedded_*` row into memory before
 //! `tenkai-server` bound its listener, so a multi-GiB store exhausted memory
-//! and the server never became ready. This binary runs alone, so the process
-//! peak RSS (`VmHWM`) isolates the cost of the import.
+//! and the server never became ready. The measurement runs alone in a child
+//! process, so its peak RSS (`VmHWM`) isolates the cost of the import.
 
-#[cfg(target_os = "linux")]
+const MEASURE: &str = "TENKAI_TEST_MEASURE_LEGACY_IMPORT";
+
 #[test]
 fn opening_a_large_legacy_graph_store_keeps_memory_flat() {
+    if std::env::var_os(MEASURE).is_some() {
+        return measure();
+    }
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let name = format!("{module}::opening_a_large_legacy_graph_store_keeps_memory_flat");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact", "--nocapture"])
+        .env(MEASURE, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn measure() {
+    use crate::{SqliteStore, legacy::EmbeddedStore};
     use tenkai::ontology::{KIND_ENVIRONMENT, NS, env_id};
-    use tenkai_sqlite::{EmbeddedStore, SqliteStore};
 
     const OBJECTS: usize = 640;
     const PAYLOAD: usize = 256 * 1024;
