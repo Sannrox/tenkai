@@ -316,22 +316,24 @@ a `[topology]` plan as before.
 
 `min_available` (optional, at least 1 and fewer than the replicas) keeps a
 minimum of replicas serving during a rolling wave. Before the wave runs a plan
-that changes a replica that is serving (its `deployment_health.<product>`
-reads `healthy`), at least that many of the other replicas must be healthy too,
-and a replica with a plan left running (a run in progress, or one a crash
-interrupted before it recorded an outcome) does not count;
-otherwise it refuses before executing, naming the replicas that are not, and a
-later `advance` retries once they recover. The check and the run hold the
-topology's lease, so two waves cannot take two of its replicas down at once;
-the second is told to retry. Rollback runs under the same guard, applying the
-topology of each release the plan deploys or would restore on failure as well
-as the wave's, and every such release's minimum. A replica
+that changes a replica that is serving (its `deployment_health.<product>` reads
+`healthy`), at least that many of the other replicas must be healthy too, and a
+replica with a plan left running (a run in progress, or one a crash interrupted
+before it recorded an outcome) does not count. When recovery ends an interrupted
+plan, it records the replica as `unhealthy` until a later run succeeds; it still
+does not count, but it may be serving, so changing it needs the minimum too.
+With too few healthy replicas, the wave refuses before executing, naming the
+replicas that are not, and a later `advance` retries once they recover. The
+check and the run hold the topology's lease, so two waves cannot take two of its
+replicas down at once; the second is told to retry. Rollback runs under the same
+guard, applying the topology of each release the plan deploys or would restore
+on failure as well as the wave's, and every such release's minimum. A replica
 whose plan changes nothing is not held. The topology lease, like the wave lease,
-lasts two hours and is refreshed with the environment apply fence while a
-plan runs, so an execution longer than that stays exclusive; a lost lease
-stops the run before its next mutation (#834). Upgrading a replica that is not
-serving takes nothing down, so a first install and the repair of a failed
-replica proceed. This can slow upgrades by design.
+lasts two hours and is refreshed with the environment apply fence while a plan
+runs, so an execution longer than that stays exclusive; a lost lease stops the
+run before its next mutation (#834). Upgrading a replica that is not serving
+takes nothing down, so a first install and the repair of a failed replica
+proceed. This can slow upgrades by design.
 
 ## Failover drill
 

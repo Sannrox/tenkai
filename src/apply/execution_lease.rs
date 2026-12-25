@@ -96,6 +96,14 @@ pub(crate) async fn claim_environment_for_drill(
 /// Owner prefix of [`claim_environment_for_completion`] leases.
 const COMPLETION_OWNER: &str = "runtime-completion:";
 
+/// Whether `lease` was left by a completion that stopped. The next one takes it
+/// over, so it blocks nobody.
+fn is_expired_completion(lease: &Lease, now: i64) -> bool {
+    lease.status == "active"
+        && lease.expires_at_ms <= now
+        && lease.owner.starts_with(COMPLETION_OWNER)
+}
+
 /// How long a runtime completion may hold the environment lease.
 const COMPLETION_LEASE_MS: i64 = 2 * 60 * 1000;
 
@@ -110,14 +118,9 @@ pub(crate) async fn claim_environment_for_completion(
     purpose: &str,
 ) -> Result<EnvironmentLease> {
     let now = ctx.clock().now_millis();
-    let expired_completion =
-        get_environment_lease(ctx, environment)
-            .await?
-            .is_some_and(|existing| {
-                existing.status == "active"
-                    && existing.expires_at_ms <= now
-                    && existing.owner.starts_with(COMPLETION_OWNER)
-            });
+    let expired_completion = get_environment_lease(ctx, environment)
+        .await?
+        .is_some_and(|existing| is_expired_completion(&existing, now));
     claim_environment_with_options(
         ctx,
         environment,
@@ -704,7 +707,7 @@ pub(crate) async fn environment_lease_status(
     let Some(lease) = get_environment_lease(ctx, environment).await? else {
         return Ok(None);
     };
-    if lease.status != "active" {
+    if lease.status != "active" || is_expired_completion(&lease, ctx.clock().now_millis()) {
         return Ok(None);
     }
     Ok(Some(EnvironmentLeaseStatus { owner: lease.owner }))

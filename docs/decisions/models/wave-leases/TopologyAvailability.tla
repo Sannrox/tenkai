@@ -31,7 +31,8 @@ CONSTANTS
     HeldFence,         \* TRUE: the lease renewal before a mutation covers it
     Stall,             \* TRUE: a process may stall between that and the mutation
     RunningCounts,     \* TRUE: a replica with a running plan is not available
-    InterruptedCounts, \* TRUE: nor is one whose run was cut off, until repaired
+    InterruptedCounts, \* TRUE: recovery stops counting a replica as healthy when
+                       \* its run was cut off, until it is repaired
     DrillOrder         \* TRUE: a drill's environment lease lapses before its
                        \* topology lease, as claiming it first ensures
 
@@ -55,7 +56,7 @@ Rows == [by : Procs \cup {None}, kind : {None, "wave", "drill"}, live : BOOLEAN]
 TypeOK ==
     /\ top \in Rows
     /\ env \in [Replicas -> Rows]
-    /\ health \in [Replicas -> {"healthy", "unknown", "out"}]
+    /\ health \in [Replicas -> {"healthy", "unhealthy", "unknown", "out"}]
     /\ plan \in [Replicas -> {"ended", "running", "interrupted"}]
     /\ outage \in [Replicas -> Procs \cup {None}]
     /\ down \subseteq Replicas
@@ -85,9 +86,9 @@ HasEnv(p, k) == env[job[p]] = [by |-> p, kind |-> k, live |-> TRUE]
 Available(r) ==
     /\ health[r] = "healthy"
     /\ RunningCounts => plan[r] # "running"
-    /\ InterruptedCounts => plan[r] # "interrupted"
+\* An unhealthy replica may still serve, so taking it needs the minimum too.
 MayTake(r) ==
-    \/ health[r] # "healthy"
+    \/ health[r] \notin {"healthy", "unhealthy"}
     \/ Cardinality({o \in Replicas \ {r} : Available(o)}) >= MinAvailable
 
 -----------------------------------------------------------------------------
@@ -112,12 +113,15 @@ Crash(p) ==
     /\ job' = [job EXCEPT ![p] = Nowhere]
     /\ UNCHANGED <<top, env, health, plan, outage, down>>
 
-\* recover_or_detect_active_plan: the plan fails, the health stays.
+\* fail_abandoned_plan (#1761): in one write under the environment lease, the
+\* plan fails and a healthy replica stops counting as healthy.
 Recover(r) ==
     /\ plan[r] = "running"
     /\ ~env[r].live
     /\ plan' = [plan EXCEPT ![r] = "interrupted"]
-    /\ UNCHANGED <<top, env, health, outage, down, pc, job>>
+    /\ health' = [health EXCEPT ![r] =
+                     IF InterruptedCounts /\ @ \in {"healthy", "out"} THEN "unhealthy" ELSE @]
+    /\ UNCHANGED <<top, env, outage, down, pc, job>>
 
 Repair(r) ==
     /\ r \in down \/ plan[r] = "interrupted"
@@ -205,7 +209,7 @@ WaveEnd(p, ok) ==
 DrillRestore(p) ==
     /\ pc[p] = "dRestore"
     /\ IF \A r \in Replicas : outage[r] = None
-       THEN /\ Go(p, IF MayTake(job[p]) /\ health[job[p]] = "healthy"
+       THEN /\ Go(p, IF MayTake(job[p]) /\ Available(job[p])
                      THEN "dClaim" ELSE "dRelease")
             /\ UNCHANGED <<env, health, outage>>
        ELSE \E r \in {o \in Replicas : outage[o] # None} :
@@ -227,7 +231,7 @@ DrillClaim(p) ==
 
 DrillCheck(p) ==
     /\ pc[p] = "dCheck"
-    /\ Go(p, IF HasTop(p) /\ health[job[p]] = "healthy" /\ MayTake(job[p])
+    /\ Go(p, IF HasTop(p) /\ Available(job[p]) /\ MayTake(job[p])
              THEN "dOut" ELSE "dRelease")
     /\ UNCHANGED <<top, env, health, plan, outage, down, job>>
 
