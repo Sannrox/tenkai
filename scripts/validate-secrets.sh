@@ -28,12 +28,17 @@ if [[ "$path_ok" -ne 0 ]]; then
   exit 1
 fi
 
+# Every Tenkai token variable, by name: a new one is covered without an edit.
+# `TENKAI_..._TOKEN_FILE=` names a path and does not match.
+TOKEN_ASSIGNMENT='TENKAI_[A-Z0-9_]*TOKENS?='
+
 # Only these exact placeholder values may follow a Tenkai token assignment.
 token_value_allowed() {
   local value="$1"
   case "$value" in
     replace-from-secret-store | inject-from-secret-store | load-from-secret-store | \
-    '<load-from-secret-store>' | tenkai-local-management | lab-management-token | …)
+    '<load-from-secret-store>' | tenkai-local-management | lab-management-token | … | \
+    'tke_...' | tenkai-runner | '{}' | '{"replace-from-secret-store":"prod"}')
       return 0
       ;;
   esac
@@ -43,7 +48,7 @@ token_value_allowed() {
 assignment_value() {
   local line="$1"
   local value
-  value="$(printf '%s' "$line" | sed -nE 's/.*TENKAI_(MANAGEMENT|RUNTIME)_TOKEN=[[:space:]]*//p')"
+  value="$(printf '%s' "$line" | sed -nE "s/.*${TOKEN_ASSIGNMENT}[[:space:]]*//p")"
   value="${value%"${value##*[![:space:]]}"}"
   value="${value%,}"
   value="${value%;}"
@@ -62,7 +67,7 @@ scan_line() {
   case "$file" in
     scripts/validate-secrets.sh) return 0 ;;
   esac
-  printf '%s' "$line" | grep -Eq 'TENKAI_(MANAGEMENT|RUNTIME)_TOKEN=' || return 0
+  printf '%s' "$line" | grep -Eq "$TOKEN_ASSIGNMENT" || return 0
   while IFS= read -r assignment; do
     [[ -n "$assignment" ]] || continue
     value="$(assignment_value "$assignment")"
@@ -80,16 +85,32 @@ scan_line() {
       continue
     fi
     fail "literal Tenkai token assignment in ${file}"
-  done < <(printf '%s\n' "$line" | grep -oE 'TENKAI_(MANAGEMENT|RUNTIME)_TOKEN=[^[:space:]]*')
+  done < <(printf '%s\n' "$line" | grep -oE "${TOKEN_ASSIGNMENT}[^[:space:]]*")
 }
 
 # Self-check on every run: only exact placeholders pass, so a real token
 # that merely contains an allowed word is still flagged (#1342).
-(scan_line docs/self-check.md "TENKAI_MANAGEMENT_TOKEN='replace-from-secret-store'") \
-  || fail "self-check: an allowlisted placeholder was flagged"
-if (scan_line docs/self-check.md "TENKAI_RUNTIME_TOKEN=tk9f2c7a1e-secret-store-4b8d") 2>/dev/null; then
-  fail "self-check: a token containing secret-store passed the allowlist"
-fi
+while IFS= read -r line; do
+  (scan_line docs/self-check.md "$line") 2>/dev/null || fail "self-check: a placeholder was flagged: ${line}"
+done <<'EOF'
+TENKAI_MANAGEMENT_TOKEN='replace-from-secret-store'
+TENKAI_RUNTIME_ENROLLMENT_TOKEN='tke_...'
+TENKAI_RUNTIME_TOKENS='{}'
+TENKAI_ENVIRONMENT_MANAGEMENT_TOKENS='{"replace-from-secret-store":"prod"}'
+TENKAI_MANAGEMENT_TOKEN_FILE=/etc/tenkai/token
+TENKAI_RUNTIME_PKCS11_TOKEN=tenkai-runner
+EOF
+while IFS= read -r line; do
+  if (scan_line docs/self-check.md "$line") 2>/dev/null; then
+    fail "self-check: a literal token passed: ${line}"
+  fi
+done <<'EOF'
+TENKAI_RUNTIME_TOKEN=tk9f2c7a1e-secret-store-4b8d
+TENKAI_RUNTIME_ENROLLMENT_TOKEN=tke_9f2c7a1e4b8d
+TENKAI_RUNTIME_TOKENS='{"tk9f2c7a1e4b8d": "prod"}'
+TENKAI_ENVIRONMENT_MANAGEMENT_TOKENS='{"tk9f2c7a1e4b8d":"prod"}'
+TENKAI_GATE_TOKEN="tk9f2c7a1e4b8d"
+EOF
 
 scan_diff() {
   local diff="$1"
