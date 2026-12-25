@@ -68,6 +68,7 @@ mod change_events;
 mod fixture_matching;
 mod fixtures;
 mod grant_rules;
+#[cfg(test)]
 mod legacy;
 mod migrate;
 mod objects;
@@ -86,8 +87,8 @@ mod sqlite_store;
 #[cfg(test)]
 mod tests;
 
-pub use legacy::EmbeddedStore;
 pub use sqlite_store::SqliteStore;
+#[cfg(test)]
 pub(crate) use sqlite_store::immediate_transactions;
 
 /// Open a community embedded session on the SQLite file at `path`.

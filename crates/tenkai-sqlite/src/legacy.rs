@@ -1,15 +1,13 @@
-//! v5 object-graph fixture factory used to import pre-0029 embedded databases.
-//!
 //! Schema-5 object-graph fixture factory for importing pre-0029 databases.
 //!
-//! Operator and spoke hosts open [`crate::SqliteStore`]. This module remains so
-//! migration tests can create schema 5 graph files; leftover `embedded_*`
-//! tables are not apply authority after import.
+//! Compiled only for tests: migration tests create schema 5 graph files with
+//! it. Hosts open [`crate::SqliteStore`]; leftover `embedded_*` tables are not
+//! apply authority after import.
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use prost::Message;
 use rusqlite::{
     Connection, DatabaseName, OptionalExtension, params, params_from_iter, types::Value,
@@ -17,8 +15,7 @@ use rusqlite::{
 
 use crate::{enqueue_provider_event_in, immediate_transactions};
 use tenkai::embedded::PropertyIndexQuery;
-use tenkai::pb::graph_action::ActionTypeDef;
-use tenkai::pb::record::{Decision, Lease, Link, Object, ObjectChange, ObjectType};
+use tenkai::pb::record::{Lease, Object, ObjectChange};
 use tenkai::storage::{ProviderEventRecord, StoreError};
 
 const SCHEMA_VERSION: u32 = 5;
@@ -223,23 +220,6 @@ impl EmbeddedStore {
         Ok(())
     }
 
-    pub fn put_with_provider_events(
-        &self,
-        object: Object,
-        events: &[ProviderEventRecord],
-    ) -> Result<Object> {
-        self.put_objects_with_provider_events_inner(std::slice::from_ref(&object), events, None)?;
-        Ok(object)
-    }
-
-    pub fn put_objects_with_provider_events(
-        &self,
-        objects: &[Object],
-        events: &[ProviderEventRecord],
-    ) -> Result<()> {
-        self.put_objects_with_provider_events_inner(objects, events, None)
-    }
-
     /// Read a bounded set of durable provider events for operator-safe
     /// projection. The event payload remains internal to the adapter.
     pub fn list_provider_events(
@@ -278,37 +258,6 @@ impl EmbeddedStore {
         )?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
-    }
-
-    pub fn guarded_put_with_provider_events(
-        &self,
-        object: Object,
-        namespace: &str,
-        key: &str,
-        fencing_token: &str,
-        events: &[ProviderEventRecord],
-    ) -> Result<Object> {
-        self.put_objects_with_provider_events_inner(
-            std::slice::from_ref(&object),
-            events,
-            Some((namespace, key, fencing_token)),
-        )?;
-        Ok(object)
-    }
-
-    pub fn guarded_put_objects_with_provider_events(
-        &self,
-        objects: &[Object],
-        namespace: &str,
-        key: &str,
-        fencing_token: &str,
-        events: &[ProviderEventRecord],
-    ) -> Result<()> {
-        self.put_objects_with_provider_events_inner(
-            objects,
-            events,
-            Some((namespace, key, fencing_token)),
-        )
     }
 
     pub fn guarded_put(
@@ -373,71 +322,6 @@ impl EmbeddedStore {
         tx.execute("DELETE FROM embedded_objects WHERE id=?1", [id])?;
         tx.commit()?;
         Ok(())
-    }
-
-    pub fn create_link(&self, link: Link, fail_if_exists: bool) -> tenkai::storage::Result<()> {
-        let connection = self.connection().map_err(store_database)?;
-        let changed = connection
-            .execute(
-                "INSERT OR IGNORE INTO embedded_links(id,from_id,to_id,relation,payload)
-                 VALUES(?1,?2,?3,?4,?5)",
-                params![
-                    link.id,
-                    link.from_id,
-                    link.to_id,
-                    link.relation,
-                    link.encode_to_vec()
-                ],
-            )
-            .map_err(store_database)?;
-        if fail_if_exists && changed == 0 {
-            return Err(StoreError::already_exists("link", link.id));
-        }
-        Ok(())
-    }
-
-    pub fn unlink(&self, id: &str) -> Result<()> {
-        self.connection()?
-            .execute("DELETE FROM embedded_links WHERE id=?1", [id])?;
-        Ok(())
-    }
-
-    pub fn links(&self, object_id: &str, relation: &str, direction: &str) -> Result<Vec<Link>> {
-        let (column, sql) = match direction {
-            "out" => (
-                "from_id",
-                "SELECT payload FROM embedded_links WHERE from_id=?1 AND relation=?2 ORDER BY id",
-            ),
-            "in" => (
-                "to_id",
-                "SELECT payload FROM embedded_links WHERE to_id=?1 AND relation=?2 ORDER BY id",
-            ),
-            other => bail!("unsupported embedded link direction {other:?}"),
-        };
-        let _ = column;
-        let connection = self.connection()?;
-        let mut statement = connection.prepare(sql)?;
-        let payloads = statement
-            .query_map(params![object_id, relation], |row| row.get::<_, Vec<u8>>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        decode_many(payloads, "link")
-    }
-
-    pub fn linked(&self, object_id: &str, relation: &str, direction: &str) -> Result<Vec<Object>> {
-        let links = self.links(object_id, relation, direction)?;
-        links
-            .into_iter()
-            .map(|link| {
-                let id = if direction == "in" {
-                    link.from_id
-                } else {
-                    link.to_id
-                };
-                self.get(&id)?.with_context(|| {
-                    format!("embedded link {} references missing object {id}", link.id)
-                })
-            })
-            .collect()
     }
 
     /// Load objects of `kind` with property `key=value` via the property index.
@@ -577,57 +461,6 @@ impl EmbeddedStore {
         Ok(ids)
     }
 
-    pub fn register_schema(&self, schema: ObjectType) -> tenkai::storage::Result<()> {
-        let connection = self.connection().map_err(store_database)?;
-        insert_definition(
-            &connection,
-            "embedded_schema_types",
-            &schema.kind,
-            schema.encode_to_vec(),
-        )
-    }
-
-    pub fn schemas(&self) -> Result<Vec<ObjectType>> {
-        let connection = self.connection()?;
-        definitions(&connection, "embedded_schema_types", "schema")
-    }
-
-    pub fn register_action(&self, action: ActionTypeDef) -> tenkai::storage::Result<()> {
-        let connection = self.connection().map_err(store_database)?;
-        insert_definition(
-            &connection,
-            "embedded_action_types",
-            &action.name,
-            action.encode_to_vec(),
-        )
-    }
-
-    pub fn decisions(&self, actor: &str, action: &str, after: i64) -> Result<Vec<Decision>> {
-        let connection = self.connection()?;
-        let mut statement = connection.prepare(
-            "SELECT payload FROM embedded_decisions
-             WHERE (?1='' OR actor=?1) AND (?2='' OR action=?2) AND timestamp>?3
-             ORDER BY timestamp,id",
-        )?;
-        let payloads = statement
-            .query_map(params![actor, action, after], |row| {
-                row.get::<_, Vec<u8>>(0)
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        decode_many(payloads, "decision")
-    }
-
-    pub fn changes(&self, object_id: &str) -> Result<Vec<ObjectChange>> {
-        let connection = self.connection()?;
-        let mut statement = connection.prepare(
-            "SELECT payload FROM embedded_changes WHERE object_id=?1 ORDER BY timestamp,id",
-        )?;
-        let payloads = statement
-            .query_map([object_id], |row| row.get::<_, Vec<u8>>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        decode_many(payloads, "object change")
-    }
-
     pub fn acquire_lease(
         &self,
         namespace: &str,
@@ -689,34 +522,6 @@ impl EmbeddedStore {
                 .optional()?,
             "lease",
         )
-    }
-
-    pub fn refresh_lease(
-        &self,
-        namespace: &str,
-        key: &str,
-        fencing_token: &str,
-        ttl_ms: i64,
-    ) -> Result<Lease> {
-        let mut connection = self.connection()?;
-        let tx = connection.transaction()?;
-        let mut lease = require_active_lease_in(&tx, namespace, key, fencing_token)?;
-        lease.refreshed_at_ms = tenkai::now_millis();
-        lease.expires_at_ms = lease.refreshed_at_ms.saturating_add(ttl_ms);
-        save_lease_in(&tx, &lease)?;
-        tx.commit()?;
-        Ok(lease)
-    }
-
-    pub fn release_lease(&self, namespace: &str, key: &str, fencing_token: &str) -> Result<Lease> {
-        let mut connection = self.connection()?;
-        let tx = connection.transaction()?;
-        let mut lease = require_active_lease_in(&tx, namespace, key, fencing_token)?;
-        lease.status = "released".into();
-        lease.released_at_ms = tenkai::now_millis();
-        save_lease_in(&tx, &lease)?;
-        tx.commit()?;
-        Ok(lease)
     }
 
     pub fn takeover_lease(
@@ -1046,37 +851,8 @@ fn save_lease_in(connection: &Connection, lease: &Lease) -> Result<()> {
     Ok(())
 }
 
-fn insert_definition(
-    connection: &Connection,
-    table: &str,
-    name: &str,
-    payload: Vec<u8>,
-) -> tenkai::storage::Result<()> {
-    let sql = format!("INSERT OR IGNORE INTO {table}(name,payload) VALUES(?1,?2)");
-    let changed = connection
-        .execute(&sql, params![name, payload])
-        .map_err(store_database)?;
-    if changed == 0 {
-        return Err(StoreError::already_exists("definition", name.to_string()));
-    }
-    Ok(())
-}
-
 fn store_database(error: impl std::fmt::Display) -> StoreError {
     StoreError::Database(error.to_string())
-}
-
-fn definitions<T: Message + Default>(
-    connection: &Connection,
-    table: &str,
-    kind: &str,
-) -> Result<Vec<T>> {
-    let mut statement =
-        connection.prepare(&format!("SELECT payload FROM {table} ORDER BY name"))?;
-    let payloads = statement
-        .query_map([], |row| row.get::<_, Vec<u8>>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    decode_many(payloads, kind)
 }
 
 fn decode_optional<T: Message + Default>(

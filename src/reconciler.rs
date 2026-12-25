@@ -365,29 +365,6 @@ impl Reconciler {
         Ok(())
     }
 
-    /// Compatibility shim; runtime delivery owns completion validation.
-    #[deprecated(note = "use the runtime_delivery interface")]
-    pub async fn validate_runtime_completion(
-        &self,
-        environment: &str,
-        completion: &RuntimeCompletion,
-    ) -> Result<()> {
-        let mut ctx = self.ctx.clone();
-        crate::runtime_delivery::validate_runtime_completion(&mut ctx, environment, completion)
-            .await
-    }
-
-    /// Compatibility shim; runtime delivery owns durable completion effects.
-    #[deprecated(note = "use the runtime_delivery interface")]
-    pub async fn complete_runtime_work(
-        &self,
-        environment: &str,
-        completion: &RuntimeCompletion,
-    ) -> Result<()> {
-        let mut ctx = self.ctx.clone();
-        crate::runtime_delivery::complete_runtime_work(&mut ctx, environment, completion).await
-    }
-
     /// Run complete ticks until SIGINT or SIGTERM. A slow tick never overlaps its successor.
     pub async fn run_until<H>(&self, interval: Duration, mut handle_report: H) -> Result<()>
     where
