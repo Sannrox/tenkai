@@ -25,7 +25,7 @@ roll it back.
 | --- | --- | --- |
 | `Record.cfg` | two environments, four commands, with both rollback rules repaired | no error |
 | `RecordThree.cfg` | the same, three environments and six commands | no error |
-| `RecordNoStick.cfg` | the shipped rule: `advance` continues a wave that is rolling back | `RollbackHolds` violated |
+| `RecordNoStick.cfg` | the rule before #1759: `advance` continues a wave that is rolling back | `RollbackHolds` violated |
 | `RecordNoCover.cfg` | the shipped rule: a rollback leaves out an environment whose run was cut off | `RolledBackEverywhere` violated |
 | `RecordStall.cfg` | a stall between the lease renewal and the mutation | `OnlyHolderActs` violated |
 | `MutantNoWaveLease.cfg` | no wave lease | `RollbackHolds` violated |

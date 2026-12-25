@@ -80,6 +80,12 @@ conflict. Stop-on-failure keeps completed cohorts and marks later work skipped.
 Restart reloads the wave from Tenkai operational storage; optional providers
 are not recovery material.
 
+Once `wave rollback` has recorded a rollback, only `wave rollback` continues
+the wave. `wave resume` and `wave stop` are refused until it reads
+`rolled_back`, so an interrupted rollback never turns back into a rollout. Run
+`wave rollback` again to finish it; a rollback plan that already ran is not run
+twice.
+
 Databases created before this schema need `tenkaictl init` so `tenkai.wave` is
 registered. Wave records store identifiers, digests, statuses, and bounded
 detail only.

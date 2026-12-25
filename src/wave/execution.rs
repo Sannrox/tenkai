@@ -206,6 +206,22 @@ pub struct WaveRecord {
     pub selector: Option<HoldSelector>,
 }
 
+impl WaveRecord {
+    /// Refuses to advance or stop a wave whose rollback was recorded but is
+    /// not finished: only `rollback_wave` continues it (#1759).
+    fn require_not_rolling_back(&self) -> Result<()> {
+        if self.operator_decision.as_deref() == Some("rollback")
+            && self.status != WaveStatus::RolledBack
+        {
+            bail!(
+                "wave {} is being rolled back; continue it with `tenkaictl wave rollback`",
+                self.name
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum WaveAuthorization<'a> {
     Signed {
@@ -1076,6 +1092,7 @@ async fn advance_locked(
 ) -> Result<WaveRecord> {
     require_wave_schema(ctx).await?;
     let mut record = load_wave(ctx, name).await?;
+    record.require_not_rolling_back()?;
     if record.status == WaveStatus::Stopped {
         record.status = WaveStatus::Running;
         record.operator_decision = Some("resume".into());
@@ -1248,6 +1265,7 @@ pub async fn stop_wave(ctx: &mut Ctx, name: &str) -> Result<WaveRecord> {
     let lease = claim_wave_lease(ctx, name).await?;
     let result = async {
         let mut record = load_wave(ctx, name).await?;
+        record.require_not_rolling_back()?;
         if matches!(
             record.status,
             WaveStatus::RolledBack
@@ -1301,31 +1319,25 @@ async fn rollback_locked(
         .map(|(index, environment)| (index, environment.environment.clone()))
         .collect();
     for (index, environment) in targets {
-        let plan = if record.environments[index].status == WaveEnvironmentStatus::AwaitingApproval {
-            let plan_id = record.environments[index]
-                .plan_id
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("rollback is awaiting approval without a plan"))?;
-            let loaded = plan::load(ctx, &plan_id).await?;
-            if !loaded
-                .steps
+        let recorded = match record.environments[index].plan_id.clone() {
+            Some(plan_id) => Some(plan::load(ctx, &plan_id).await?),
+            None => None,
+        };
+        let rollback_plan = recorded.filter(|plan| {
+            plan.steps
                 .iter()
                 .any(|step| step.action == Action::Rollback)
-            {
-                record.environments[index].status = WaveEnvironmentStatus::Skipped;
-                record.environments[index].detail =
-                    "skipped because the wave rolled back before this cohort executed".into();
-                persist(ctx, &mut record, lease).await?;
-                continue;
-            }
-            loaded
-        } else if let Some(plan_id) = record.environments[index].plan_id.clone()
-            && let Ok(existing) = plan::load(ctx, &plan_id).await
-            && existing
-                .steps
-                .iter()
-                .any(|step| step.action == Action::Rollback)
+        });
+        if rollback_plan.is_none()
+            && record.environments[index].status == WaveEnvironmentStatus::AwaitingApproval
         {
+            record.environments[index].status = WaveEnvironmentStatus::Skipped;
+            record.environments[index].detail =
+                "skipped because the wave rolled back before this cohort executed".into();
+            persist(ctx, &mut record, lease).await?;
+            continue;
+        }
+        let plan = if let Some(existing) = rollback_plan {
             match existing.state {
                 PlanState::Succeeded => {
                     record.environments[index].status = WaveEnvironmentStatus::RolledBack;
