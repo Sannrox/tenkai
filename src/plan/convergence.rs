@@ -1026,11 +1026,9 @@ async fn compute_snapshot_with_policy(
     let mut waiting: VecDeque<(crate::environment::Subscription, Option<usize>)> =
         subscriptions.into_iter().map(|sub| (sub, None)).collect();
     while let Some((sub, checked)) = waiting.pop_front() {
+        // The queue is ordered by that number, which only grows: no release
+        // behind a settled one was checked against less.
         let settled = checked == Some(pending.len());
-        if settled && waiting.iter().any(|(_, other)| *other != checked) {
-            waiting.push_back((sub, checked));
-            continue;
-        }
         let product = sub.product.clone();
         let instance = sub.instance.clone();
         let ch = sub.channel.clone();
@@ -1166,7 +1164,7 @@ async fn compute_snapshot_with_policy(
         // Another waiting release may turn out to offer the same contract,
         // which makes it ambiguous, so the choice waits for that release.
         let mut waits = !downgrades && blocked.as_ref().is_some_and(|eval| eval.lacks_provider());
-        if !settled && !met_in_plan.is_empty() {
+        if !met_in_plan.is_empty() {
             for (other, _) in &waiting {
                 let head = other.channel.properties.get("current_release");
                 if let Some(head) = head.filter(|head| !head.is_empty())
@@ -1819,15 +1817,10 @@ async fn compute_snapshot_with_policy(
         .filter(|entry| reverse_contract_action(entry.action))
         .map(|entry| entry.instance_name())
         .collect();
-    let rerender_after_reverse: BTreeSet<&str> = contract_order
+    let dependents_of_reverse: BTreeSet<&str> = contract_order
         .installed_edges
         .iter()
-        .filter(|(provider, dependent, _)| {
-            reverse_providers.contains(provider.as_str())
-                && pending.iter().any(|entry| {
-                    entry.instance_name() == dependent.as_str() && entry.action == Action::Restart
-                })
-        })
+        .filter(|(provider, _, _)| reverse_providers.contains(provider.as_str()))
         .map(|(_, dependent, _)| dependent.as_str())
         .collect();
     pending.sort_by(|a, b| {
@@ -1841,7 +1834,7 @@ async fn compute_snapshot_with_policy(
         // down last. A remaining dependent's re-render after losing a
         // provider must follow that reverse step (ADR 0043 §6).
         let band = |product: &str, action: Action| -> u8 {
-            if action == Action::Restart && rerender_after_reverse.contains(product) {
+            if action == Action::Restart && dependents_of_reverse.contains(product) {
                 2
             } else if action == Action::Remove {
                 1
@@ -2292,14 +2285,12 @@ async fn planned_providers(
     host_products: &std::collections::HashSet<String>,
     dependent_on_host: bool,
 ) -> Result<PlannedDeployments> {
-    let paced = crate::upgrade_pace::any_configured(ctx).await?;
     let mut planned = PlannedDeployments::default();
     for entry in pending {
         if !matches!(entry.action, Action::Install | Action::Upgrade)
             || entry.product == crate::runtime_self_upgrade::SELF_PRODUCT
             || (dependent_on_host && !host_products.contains(&entry.product))
-            || (paced
-                && entry.action == Action::Upgrade
+            || (entry.action == Action::Upgrade
                 && crate::upgrade_pace::holds_upgrade(
                     ctx,
                     env,
@@ -3077,24 +3068,15 @@ fn contract_plan_order_bound(
             }
             continue;
         }
-        if provider_action == Action::Restart || dependent_action == Action::Restart {
-            if reverse_contract_action(provider_action) && dependent_action == Action::Restart {
-                precede.push((provider.as_str(), dependent.as_str()));
-            } else if provider_action == Action::Restart
-                && reverse_contract_action(dependent_action)
-            {
-                precede.push((dependent.as_str(), provider.as_str()));
-            } else if dependent_action == Action::Restart
-                && !reverse_contract_action(provider_action)
-            {
-                precede.push((provider.as_str(), dependent.as_str()));
-            }
-            continue;
+        // A restarted dependent follows its provider. One that goes back leaves
+        // before a provider that goes back or restarts.
+        if dependent_action == Action::Restart {
+            precede.push((provider.as_str(), dependent.as_str()));
+        } else if reverse_contract_action(dependent_action)
+            && (provider_action == Action::Restart || reverse_contract_action(provider_action))
+        {
+            precede.push((dependent.as_str(), provider.as_str()));
         }
-        if !reverse_contract_action(provider_action) || !reverse_contract_action(dependent_action) {
-            continue;
-        }
-        precede.push((dependent.as_str(), provider.as_str()));
     }
     Ok(ContractPlanOrder {
         ranks: name_ordered_ranks(&members, &precede),
