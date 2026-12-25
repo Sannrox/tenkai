@@ -346,6 +346,10 @@ pub struct RuntimeClient {
     local_policy: Option<crate::host_apply::HostApprovalPolicy>,
 }
 
+/// How often one binary of the agent's own release is asked for before the
+/// step fails: a dropped connection must not fail an upgrade.
+const SELF_RELEASE_ATTEMPTS: u32 = 3;
+
 impl RuntimeClient {
     pub fn new(
         base_url: impl Into<String>,
@@ -878,7 +882,7 @@ impl RuntimeClient {
             .while_claimed(
                 plan_id,
                 generation,
-                self.download_self_release(home, plan_id, generation, step),
+                self.download_self_release(home, plan_id, generation, &step.id),
             )
             .await
         {
@@ -1957,51 +1961,35 @@ impl RuntimeClient {
         }
     }
 
-    /// Download the agent's own release for `step` into a fresh private
+    /// Download the agent's own release for `step_id` into a fresh private
     /// directory under the home, each binary with the mode the server
-    /// reports (#685).
+    /// reports (#685). A binary whose transfer is interrupted is fetched
+    /// again from the start, up to `SELF_RELEASE_ATTEMPTS` times (#1699).
     async fn download_self_release(
         &self,
         home: &crate::runtime_self_upgrade::Home,
         plan_id: &str,
         generation: u64,
-        step: &Step,
+        step_id: &str,
     ) -> Result<crate::runtime_self_upgrade::Download> {
         let download = home.download_dir()?;
         let dir = download.path();
         for name in crate::runtime_self_upgrade::BINARIES {
-            let response = self
-                .client()?
-                .post(format!(
-                    "{}/v1/runtime/environments/{}/self-release",
-                    self.base_url, self.environment
-                ))
-                .timeout(Duration::from_secs(300))
-                .bearer_auth(&self.token)
-                .header("x-tenkai-runtime-instance", &self.instance_id)
-                .header("x-tenkai-runtime-version", env!("CARGO_PKG_VERSION"))
-                .json(&crate::runtime_delivery::RuntimeSelfReleaseFile {
-                    plan_id: plan_id.into(),
-                    generation,
-                    step_id: step.id.clone(),
-                    name: name.into(),
-                })
-                .send()
-                .await?;
-            let status = response.status();
-            if !status.is_success() {
-                bail!("the server refused {name}: {status}");
-            }
-            let mode = response
-                .headers()
-                .get("x-tenkai-file-mode")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| u32::from_str_radix(value, 8).ok())
-                .filter(|mode| *mode <= 0o7777);
-            let Some(mode) = mode else {
-                bail!("the server sent {name} without a file mode");
+            let mut attempt = 1;
+            let (bytes, mode) = loop {
+                match self
+                    .fetch_self_binary(plan_id, generation, step_id, name)
+                    .await
+                {
+                    Ok(binary) => break binary,
+                    Err(error) if attempt < SELF_RELEASE_ATTEMPTS && interrupted(&error) => {
+                        eprintln!("fetching {name} was interrupted (retrying): {error:#}");
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    Err(error) => return Err(error),
+                }
             };
-            let bytes = response.bytes().await?;
             let written = (|| -> std::io::Result<()> {
                 use std::io::Write as _;
                 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -2018,6 +2006,49 @@ impl RuntimeClient {
             written.with_context(|| format!("writing {name}"))?;
         }
         Ok(download)
+    }
+
+    /// One attempt at the binary `name` of the agent's own release: its
+    /// complete bytes and file mode.
+    async fn fetch_self_binary(
+        &self,
+        plan_id: &str,
+        generation: u64,
+        step_id: &str,
+        name: &str,
+    ) -> Result<(Vec<u8>, u32)> {
+        let response = self
+            .client()?
+            .post(format!(
+                "{}/v1/runtime/environments/{}/self-release",
+                self.base_url, self.environment
+            ))
+            .timeout(Duration::from_secs(300))
+            .bearer_auth(&self.token)
+            .header("x-tenkai-runtime-instance", &self.instance_id)
+            .header("x-tenkai-runtime-version", env!("CARGO_PKG_VERSION"))
+            .json(&crate::runtime_delivery::RuntimeSelfReleaseFile {
+                plan_id: plan_id.into(),
+                generation,
+                step_id: step_id.into(),
+                name: name.into(),
+            })
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            bail!("the server refused {name}: {status}");
+        }
+        let mode = response
+            .headers()
+            .get("x-tenkai-file-mode")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| u32::from_str_radix(value, 8).ok())
+            .filter(|mode| *mode <= 0o7777);
+        let Some(mode) = mode else {
+            bail!("the server sent {name} without a file mode");
+        };
+        Ok((response.bytes().await?.into(), mode))
     }
 
     /// Whether the claim still holds: `false` when the server refuses the
@@ -2333,6 +2364,15 @@ fn unknown_field_rejected(status: StatusCode, body: &str, field: &str) -> bool {
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
     ) && body.contains("unknown field")
         && body.contains(field)
+}
+
+/// Whether the connection broke before the whole response arrived, so asking
+/// again can succeed. A server's refusal is an answer, and a timeout already
+/// waited long enough.
+fn interrupted(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(|error| !error.is_timeout())
 }
 
 async fn decode_response<T: serde::de::DeserializeOwned>(
@@ -2693,6 +2733,81 @@ mod tests {
         assert_eq!(sent.len(), 2, "the new shape is sent at once: {sent:?}");
         assert_eq!(fields(&sent[0]), [false; 3]);
         assert_eq!(fields(&sent[1]), [true; 3]);
+    }
+
+    /// A server whose first `cut` responses end early, as when its kernel
+    /// refuses a write under load. Returns its URL and the request count.
+    async fn self_release_server(
+        cut: usize,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::AsyncWriteExt as _;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = requests.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"}") {
+                    assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+                }
+                let seen = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let body: &[u8] = if seen < cut {
+                    b"half"
+                } else {
+                    b"half and half"
+                };
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nx-tenkai-file-mode: 755\r\nconnection: close\r\ncontent-length: 13\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+                stream.write_all(body).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+        });
+        (url, requests)
+    }
+
+    /// A download that ends early is fetched again from the start; one that
+    /// never completes fails and leaves nothing behind to stage (#1699).
+    #[tokio::test]
+    async fn an_interrupted_self_release_download_is_fetched_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root =
+            std::env::temp_dir().join(format!("tenkai-self-release-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let home = crate::runtime_self_upgrade::Home::new(&root);
+        let client = |url: String| {
+            RuntimeClient::new(url, "prod", "tkc_bearer", PathBuf::from("/bin/true")).unwrap()
+        };
+
+        let (url, _) = self_release_server(1).await;
+        let download = client(url)
+            .download_self_release(&home, "plan", 1, "step")
+            .await
+            .unwrap();
+        for name in crate::runtime_self_upgrade::BINARIES {
+            let path = download.path().join(name);
+            assert_eq!(std::fs::read(&path).unwrap(), b"half and half");
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o7777, 0o755);
+        }
+        drop(download);
+
+        let (url, requests) = self_release_server(usize::MAX).await;
+        let failed = client(url)
+            .download_self_release(&home, "plan", 1, "step")
+            .await;
+        assert!(failed.is_err());
+        assert_eq!(
+            requests.load(std::sync::atomic::Ordering::SeqCst),
+            SELF_RELEASE_ATTEMPTS as usize
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test]

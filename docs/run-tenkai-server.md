@@ -916,7 +916,8 @@ export TENKAI_RUNTIME_HOME=/var/lib/tenkai-runtime      # then run current/tenka
   runtime credential (`POST /v1/runtime/environments/{environment}/self-release`),
   which serves them only to the runtime holding the plan's current claim.
   The agent needs no access to the server's files, and the server opens no
-  connection to the host.
+  connection to the host. A binary whose transfer is interrupted is fetched
+  again from the start, up to three times before the step fails.
 - **Before any switch.** The downloaded binaries, with their modes, must hash
   to the artifact digest of the signed release the plan names, and so must
   the staged copy; changed content is refused.
