@@ -126,13 +126,20 @@ stored the record or plan state that the crash leaves behind.
    README change how a lease is taken, renewed or checked, or how an
    interrupted wave recovers, and with each repair above.
 
+## Repairs
+
+The defects above describe `787580ba`. Repaired since:
+
+- The second and the fifth ([#1759](https://github.com/Sannrox/tenkai/issues/1759)):
+  once a rollback is recorded, `wave resume` and `wave stop` are refused, and
+  a repeated `wave rollback` records a rollback plan that already ran.
+
 ## Consequences
 
 - Until the repairs land, after a controller dies during a wave, check the
   interrupted replica before starting another wave or drill on its topology.
-- Until then, finish an interrupted rollback with `tenkaictl wave rollback`,
-  not `wave resume`, and compare the deployed version of every environment with
-  the expected one, even when the wave reports `rolled_back`.
+- Until then, compare the deployed version of every environment with the
+  expected one after a rollback, even when the wave reports `rolled_back`.
 
 ## Alternatives considered
 

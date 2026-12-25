@@ -1525,6 +1525,206 @@ document = "suite.json"
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A signed two-environment wave of product `pair`: 1.0.0 runs on `a` and
+    /// `b`, and wave `pair-two` has put 2.0.0 on `a` only.
+    struct HalfRolledOut {
+        root: std::path::PathBuf,
+        database: std::path::PathBuf,
+        keys: std::path::PathBuf,
+        approvals: std::path::PathBuf,
+        trust: std::path::PathBuf,
+        ctx: Ctx,
+    }
+
+    impl HalfRolledOut {
+        const WAVE: &str = "pair-two";
+
+        async fn new(name: &str) -> Self {
+            let root = temp_root(name);
+            let database = root.join("tenkai.db");
+            let keys = root.join("keys");
+            crate::dev_sign::init_dev_keys(&keys).unwrap();
+            let mut ctx = Ctx::embedded(&database).unwrap();
+            crate::ontology::register(&mut ctx).await.unwrap();
+            let mut wave = Self {
+                approvals: root.join("approvals"),
+                trust: root.join("approval-trust.toml"),
+                root,
+                database,
+                keys,
+                ctx,
+            };
+            for environment in ["a", "b"] {
+                plan::env_add(&mut wave.ctx, environment, "pair")
+                    .await
+                    .unwrap();
+            }
+            wave.promote("1.0.0").await;
+            for environment in ["a", "b"] {
+                plan::subscribe(&mut wave.ctx, environment, "pair", "stable")
+                    .await
+                    .unwrap();
+            }
+            let first = run_signed_wave(
+                &mut wave.ctx,
+                &Self::spec("pair-one", "1.0.0"),
+                &wave.database,
+                &wave.keys,
+                &wave.approvals,
+                &wave.trust,
+            )
+            .await;
+            assert_eq!(first.status, WaveStatus::Succeeded);
+            wave.promote("2.0.0").await;
+            start_or_resume(&mut wave.ctx, &Self::spec(Self::WAVE, "2.0.0"))
+                .await
+                .unwrap();
+            wave.advance().await.unwrap();
+            wave.sign().await;
+            wave.advance().await.unwrap();
+            assert_eq!(wave.deployed().await, ["2.0.0", "1.0.0"]);
+            wave
+        }
+
+        fn spec(name: &str, version: &str) -> ExecutableWaveSpec {
+            ExecutableWaveSpec::new(
+                name,
+                "pair",
+                version,
+                "stable",
+                ["a".to_string(), "b".to_string()],
+                true,
+            )
+            .unwrap()
+        }
+
+        async fn promote(&mut self, version: &str) {
+            let product = self.root.join(version);
+            write_eval_manifest(&product, "pair", version);
+            signed_release(&self.keys, &product.join("tenkai.toml"), &mut self.ctx).await;
+            let actor = crate::auth_context::test_management_context("pair");
+            crate::catalog::promote(&mut self.ctx, &actor, &format!("pair@{version}"), "stable")
+                .await
+                .unwrap();
+        }
+
+        async fn record(&mut self) -> WaveRecord {
+            load_wave(&mut self.ctx, Self::WAVE).await.unwrap()
+        }
+
+        async fn sign(&mut self) {
+            let record = self.record().await;
+            sign_current_approvals(
+                &self.keys,
+                &self.database,
+                &self.approvals,
+                &self.trust,
+                &record,
+            )
+            .await;
+        }
+
+        async fn advance(&mut self) -> anyhow::Result<WaveRecord> {
+            let authorization = WaveAuthorization::Signed {
+                approval_dir: &self.approvals,
+                trust_roots: &self.trust,
+            };
+            advance(&mut self.ctx, Self::WAVE, authorization).await
+        }
+
+        async fn rollback(&mut self) -> anyhow::Result<WaveRecord> {
+            let authorization = WaveAuthorization::Signed {
+                approval_dir: &self.approvals,
+                trust_roots: &self.trust,
+            };
+            rollback_wave(&mut self.ctx, Self::WAVE, authorization).await
+        }
+
+        /// Runs the environment's approved plan without the wave, as a
+        /// controller that dies before it records the outcome leaves it.
+        async fn execute_unrecorded(&mut self, index: usize) {
+            let plan_id = self.record().await.environments[index]
+                .plan_id
+                .clone()
+                .unwrap();
+            let approval = self.approvals.join(format!("{plan_id}.json"));
+            crate::apply::execute_with_options(
+                &mut self.ctx,
+                &plan_id,
+                crate::apply::ExecutionOptions {
+                    rollback_hold: true,
+                    skip_gates: false,
+                    emergency_reason: None,
+                    authorization: crate::apply::ExecutionAuthorization::Signed {
+                        approval: &approval,
+                        trust_roots: &self.trust,
+                        requester: None,
+                    },
+                    software_executors:
+                        crate::software_executor::SoftwareExecutors::try_from_process().unwrap(),
+                    model_runtime_executor: None,
+                    worker_lifecycle: None,
+                    artifact_registry: None,
+                    delivery_adapter: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        /// The versions deployed on `a` and `b`.
+        async fn deployed(&mut self) -> Vec<String> {
+            let mut versions = Vec::new();
+            for environment in ["a", "b"] {
+                let object = crate::environment::environment(&mut self.ctx, environment)
+                    .await
+                    .unwrap();
+                versions.push(object.properties["deployed.pair"].clone());
+            }
+            versions
+        }
+    }
+
+    /// #1759: an interrupted rollback is never turned back into a rollout.
+    #[tokio::test]
+    async fn only_a_rollback_continues_a_wave_that_is_rolling_back() {
+        let mut wave = HalfRolledOut::new("rolling-back").await;
+        // Cut off after the rollback was recorded: the bypass is refused for
+        // an environment that is not the built-in local one.
+        rollback_wave(
+            &mut wave.ctx,
+            HalfRolledOut::WAVE,
+            WaveAuthorization::LocalDevelopment { reason: "cut off" },
+        )
+        .await
+        .unwrap_err();
+        let interrupted = wave.record().await;
+        assert_eq!(interrupted.status, WaveStatus::RollingBack);
+        let resumed = wave.advance().await.unwrap_err();
+        assert!(resumed.to_string().contains("wave rollback"), "{resumed:#}");
+        let stopped = stop_wave(&mut wave.ctx, HalfRolledOut::WAVE)
+            .await
+            .unwrap_err();
+        assert!(stopped.to_string().contains("wave rollback"), "{stopped:#}");
+        assert_eq!(wave.record().await, interrupted);
+
+        // Cut off after the approved rollback ran and before it was recorded.
+        let waiting = wave.rollback().await.unwrap();
+        assert_eq!(waiting.status, WaveStatus::AwaitingApproval);
+        wave.sign().await;
+        wave.execute_unrecorded(0).await;
+        wave.advance().await.unwrap_err();
+
+        let rolled_back = wave.rollback().await.unwrap();
+        assert_eq!(rolled_back.status, WaveStatus::RolledBack);
+        assert_eq!(
+            rolled_back.environments[0].status,
+            WaveEnvironmentStatus::RolledBack
+        );
+        assert_eq!(wave.deployed().await, ["1.0.0", "1.0.0"]);
+        let _ = std::fs::remove_dir_all(&wave.root);
+    }
+
     #[tokio::test]
     async fn stop_then_rollback_uses_tenkai_owned_plan() {
         let root = temp_root("rollback");
