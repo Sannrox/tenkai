@@ -36,7 +36,7 @@ the proof. It also checks that the proof fails when `CheckAtCommit` or
 
 ```bash
 python3 scripts/ci/prove_lease.py --install   # once
-python3 scripts/ci/prove_lease.py
+python3 scripts/ci/prove_lease.py --model hub-writer-lease
 ```
 
 A change to the model that breaks the proof means the protocol or the proof's
