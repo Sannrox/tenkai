@@ -99,10 +99,10 @@ not run. The bug is
    promoted.
 3. **A witness does not replace the shared lock.** If automatic promotion is
    built, it claims the shared lock directory whether or not a witness voted.
-4. **Keep the model beside this ADR and out of CI,** as ADR 0065 does. Run it
-   again, mutants included, when `src/spoke_standby.rs` or the SQLite
-   `grant_lease` changes how a lease is taken, promoted or checked, and as part
-   of #1693.
+4. **Keep the model beside this ADR and the model checker out of CI,** as ADR
+   0065 does. Run it again, mutants included, when `src/spoke_standby.rs` or
+   the SQLite `grant_lease` changes how a lease is taken, promoted or checked,
+   and as part of #1693.
 
 ## Amendment: the fence as built (2026-12-25, #1693)
 
@@ -128,6 +128,18 @@ that costs:
 Closing the window needs the target itself to remember the highest generation.
 The maintainer rejected that. Commands carry their generation, so a target can
 still refuse an older one.
+
+## Amendment: proved for every size (2026-12-25, #1736)
+
+The bounds above are gone for the safety claims.
+[`SpokeStandbyProofs.tla`](models/spoke-standby/README.md#proof-for-every-size)
+proves them for any number of holders, steps, store copies and promotions: all
+three properties for the documented protocol, and for the fence as built when no
+stall comes between the check and the effect. With a stall,
+`OneWriterPerGeneration` is still proved. The proof fails when any one guard is
+off. CI checks it on Pull Requests that change the model or the proof.
+
+What the model does not cover, listed above, stays uncovered.
 
 ## Consequences
 

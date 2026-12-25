@@ -1,12 +1,13 @@
 name: Lease proof
 
-# Machine-checked proof that the hub writer lease is safe at every size
-# (#1672). Only the model, its proof or the checker can break it, so it runs
-# only on pull requests that change them.
+# Machine-checked proofs that the hub writer lease (#1672) and spoke standby
+# promotion (#1736) are safe at every size. Only a model, its proof or the
+# checker can break them, so it runs only on pull requests that change them.
 on:
   pull_request:
     paths:
       - docs/decisions/models/hub-writer-lease/*.tla
+      - docs/decisions/models/spoke-standby/*.tla
       - scripts/ci/prove.py
       - scripts/ci/prove_lease.py
       - .github/workflows/lease-proof.yml
@@ -17,7 +18,7 @@ permissions:
 
 jobs:
   prove:
-    name: Prove the writer lease
+    name: Prove the lease protocols
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
