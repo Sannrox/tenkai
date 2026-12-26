@@ -134,7 +134,12 @@ failure's detail.
 
 Nothing more runs after a failed host, cluster namespace, provision, routing
 or model step, a blocked step, a cancel, or an error that refuses a step before
-it starts. An environment runtime stops at its first failed step.
+it starts.
+
+An environment runtime does the same when it and the server both support it
+([steps after a failure](runtime-protocol-v1.md#steps-after-a-failure)); the
+plan's detail then names the skipped instances. If either is older, the runtime
+stops at its first failed step.
 
 ## Compatibility
 

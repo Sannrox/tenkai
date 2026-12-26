@@ -313,6 +313,17 @@ impl Step {
         self.rewrap.is_none() && self.issuer.is_none() && self.cluster_namespace.is_none()
     }
 
+    /// Whether the plan orders this step by more than its release's
+    /// contracts: it never runs after a failed step, and nothing runs after
+    /// it failed (ADR 0068).
+    pub(crate) fn is_strictly_ordered(&self) -> bool {
+        self.host.is_some()
+            || self.provision.is_some()
+            || self.is_cluster_namespace()
+            || !self.deploys_release()
+            || self.product == crate::runtime_self_upgrade::SELF_PRODUCT
+    }
+
     /// Whether a successful step records a deployed pin. Prepare does not.
     pub fn records_deployment(&self) -> bool {
         self.deploys_release() && self.action != Action::ProvisionPrepare

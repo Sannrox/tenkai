@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, bail};
 
 mod abandoned_plan;
 mod cancel;
-mod continuation;
+pub(crate) mod continuation;
 mod execution_admission;
 mod execution_attempt;
 mod execution_lease;
