@@ -1313,50 +1313,74 @@ async fn rollback_locked(
         .enumerate()
         .rev()
         .filter(|(_, environment)| {
-            environment.status == WaveEnvironmentStatus::Succeeded
-                || environment.status == WaveEnvironmentStatus::AwaitingApproval
+            matches!(
+                environment.status,
+                WaveEnvironmentStatus::Succeeded
+                    | WaveEnvironmentStatus::AwaitingApproval
+                    | WaveEnvironmentStatus::Running
+                    | WaveEnvironmentStatus::Failed
+                    | WaveEnvironmentStatus::Blocked
+            )
         })
         .map(|(index, environment)| (index, environment.environment.clone()))
         .collect();
+    let mut unsettled = false;
     for (index, environment) in targets {
         let recorded = match record.environments[index].plan_id.clone() {
             Some(plan_id) => Some(plan::load(ctx, &plan_id).await?),
             None => None,
         };
-        let rollback_plan = recorded.filter(|plan| {
+        let is_rollback = recorded.as_ref().is_some_and(|plan| {
             plan.steps
                 .iter()
                 .any(|step| step.action == Action::Rollback)
         });
-        if rollback_plan.is_none()
-            && record.environments[index].status == WaveEnvironmentStatus::AwaitingApproval
-        {
-            record.environments[index].status = WaveEnvironmentStatus::Skipped;
-            record.environments[index].detail =
-                "skipped because the wave rolled back before this cohort executed".into();
-            persist(ctx, &mut record, lease).await?;
-            continue;
-        }
-        let plan = if let Some(existing) = rollback_plan {
-            match existing.state {
-                PlanState::Succeeded => {
-                    record.environments[index].status = WaveEnvironmentStatus::RolledBack;
-                    record.environments[index].terminal_outcome = Some(existing.state.to_string());
-                    record.environments[index].detail = existing.status_detail.clone();
+        let pending = match recorded {
+            Some(plan)
+                if is_rollback
+                    && matches!(plan.state, PlanState::Computed | PlanState::Blocked) =>
+            {
+                Some(plan)
+            }
+            Some(plan) if is_rollback && plan.state == PlanState::Succeeded => {
+                record.environments[index].status = WaveEnvironmentStatus::RolledBack;
+                record.environments[index].terminal_outcome = Some(plan.state.to_string());
+                record.environments[index].detail = plan.status_detail.clone();
+                persist(ctx, &mut record, lease).await?;
+                continue;
+            }
+            Some(plan) => match release_reach(ctx, &record.version, &plan).await? {
+                ReleaseReach::Present => None,
+                ReleaseReach::Absent => {
+                    let environment = &mut record.environments[index];
+                    if is_rollback {
+                        environment.status = WaveEnvironmentStatus::RolledBack;
+                        environment.detail =
+                            format!("rollback plan {} failed, but the release is gone", plan.id);
+                    } else if matches!(
+                        environment.status,
+                        WaveEnvironmentStatus::AwaitingApproval | WaveEnvironmentStatus::Running
+                    ) {
+                        environment.status = WaveEnvironmentStatus::Skipped;
+                        environment.detail =
+                            "skipped because the wave rolled back and this cohort does not have the release"
+                                .into();
+                    }
                     persist(ctx, &mut record, lease).await?;
                     continue;
                 }
-                PlanState::Computed | PlanState::Blocked => existing,
-                PlanState::Running | PlanState::Failed => {
-                    record.status = WaveStatus::RecoveryRequired;
-                    record.environments[index].detail = format!(
-                        "rollback plan {} is {}; reconcile before retrying wave rollback",
-                        existing.id, existing.state
-                    );
+                // The others still go back, but the wave is not rolled back.
+                ReleaseReach::Unknown(detail) => {
+                    record.environments[index].detail = detail;
                     persist(ctx, &mut record, lease).await?;
-                    return Ok(record);
+                    unsettled = true;
+                    continue;
                 }
-            }
+            },
+            None => continue,
+        };
+        let plan = if let Some(existing) = pending {
+            existing
         } else {
             let step = match plan::rollback_step(ctx, &environment, &record.product).await {
                 Ok(step) => step,
@@ -1443,9 +1467,56 @@ async fn rollback_locked(
             }
         }
     }
-    record.status = WaveStatus::RolledBack;
+    record.status = if unsettled {
+        WaveStatus::RecoveryRequired
+    } else {
+        WaveStatus::RolledBack
+    };
     persist(ctx, &mut record, lease).await?;
     Ok(record)
+}
+
+/// Whether an environment has the wave's release after a plan of the wave.
+enum ReleaseReach {
+    Present,
+    Absent,
+    /// Nobody can tell yet; the text says how to settle it.
+    Unknown(String),
+}
+
+/// Judge an environment by its last plan and what is deployed there, not by
+/// the wave record: a controller that stopped never recorded its last run
+/// (#1760).
+async fn release_reach(ctx: &mut Ctx, version: &str, plan: &Plan) -> Result<ReleaseReach> {
+    let environment = &plan.environment;
+    match plan.state {
+        PlanState::Succeeded => return Ok(ReleaseReach::Present),
+        PlanState::Computed => return Ok(ReleaseReach::Absent),
+        PlanState::Running => {
+            return Ok(ReleaseReach::Unknown(format!(
+                "plan {} is still running; reconcile {environment} once its controller is gone, then retry `tenkaictl wave rollback`",
+                plan.id
+            )));
+        }
+        PlanState::Failed | PlanState::Blocked => {}
+    }
+    let object = crate::environment::environment(ctx, environment).await?;
+    let mut reach = ReleaseReach::Absent;
+    for step in &plan.steps {
+        let instance = step.instance_name();
+        let property = |name: &str| object.properties.get(&format!("{name}.{instance}"));
+        if property("deployed").is_some_and(|deployed| deployed == version) {
+            reach = ReleaseReach::Present;
+        } else if property("deployment_health").is_some_and(|health| health == "unknown")
+            || property("deployment_unknown_plan").is_some()
+        {
+            return Ok(ReleaseReach::Unknown(format!(
+                "plan {} was cut off or failed before the version of {instance} was recorded; settle it with another run in {environment} or `tenkaictl env reconcile`, then retry `tenkaictl wave rollback`",
+                plan.id
+            )));
+        }
+    }
+    Ok(reach)
 }
 
 async fn record_execute_error(

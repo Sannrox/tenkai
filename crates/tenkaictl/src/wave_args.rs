@@ -40,7 +40,7 @@ pub(crate) enum WaveCommand {
         #[command(flatten)]
         approval: ApprovalDirFlags,
     },
-    /// Roll back succeeded cohorts of a durable wave through Tenkai rollback plans.
+    /// Roll back every environment of a durable wave that has the release, through Tenkai rollback plans.
     Rollback {
         name: String,
         #[command(flatten)]

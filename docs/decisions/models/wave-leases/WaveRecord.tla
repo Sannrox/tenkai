@@ -30,8 +30,8 @@ CONSTANTS
     Stall,           \* TRUE: a process may stall between that and the mutation
     ResumeCheck,     \* TRUE: a resumed wave reads its plan before running it
     RollbackSticks,  \* TRUE: advance and stop refuse a wave that is rolling back
-    RollbackCovers   \* TRUE: a rollback includes environments left running or
-                     \* failed that still have the new version
+    RollbackCovers   \* TRUE: a rollback judges every environment by its plan,
+                     \* also those left running or failed
 
 VARIABLES
     rec,       \* the stored wave record
@@ -43,7 +43,7 @@ VARIABLES
     commands,  \* commands issued so far
     asked,     \* history: a rollback was recorded
     stale,     \* history: a controller without the lease changed something
-    repeated,  \* history: a finished environment was deployed again
+    repeated,  \* history: a finished plan ran, or its environment was deployed, again
     forward    \* history: a deployment ran after a rollback was recorded
 
 vars == <<rec, lease, envLease, plans, new, pc, copy, cur, commands,
@@ -67,7 +67,8 @@ TypeOK ==
     /\ rec \in Records
     /\ lease \in Procs \cup {None}
     /\ envLease \in [Envs -> Procs \cup {None}]
-    /\ plans \in [Envs -> [Kinds -> {None, "computed", "running", "succeeded", "failed"}]]
+    /\ plans \in [Envs -> [Kinds -> {None, "computed", "running", "succeeded",
+                                         "failed", "cut"}]]
     /\ new \subseteq Envs
     /\ pc \in [Procs -> {"idle", "advance", "run", "rollback", "next", "start",
                          "fence", "mutate", "end", "capture", "release"}]
@@ -140,8 +141,16 @@ Crash(p) ==
     /\ Forget(p)
     /\ UNCHANGED <<rec, lease, envLease, plans, new, commands, history>>
 
+\* fail_abandoned_plan (#1761): the plan fails, marked as cut off.
 Recover(e, k) ==
     /\ plans[e][k] = "running"
+    /\ envLease[e] = None
+    /\ plans' = [plans EXCEPT ![e][k] = "cut"]
+    /\ UNCHANGED <<rec, lease, envLease, new, pc, copy, cur, commands, history>>
+
+\* An operator records what a cut-off run left behind.
+Settle(e, k) ==
+    /\ plans[e][k] = "cut"
     /\ envLease[e] = None
     /\ plans' = [plans EXCEPT ![e][k] = "failed"]
     /\ UNCHANGED <<rec, lease, envLease, new, pc, copy, cur, commands, history>>
@@ -191,7 +200,7 @@ Advance(p) ==
        THEN Go(p, "release") /\ UNCHANGED <<rec, copy, cur, plans, asked, stale>>
        ELSE IF open = {}
        THEN Save(p, Refresh(r), "release") /\ UNCHANGED <<cur, plans>>
-       ELSE IF ResumeCheck /\ found \in {"succeeded", "failed"}
+       ELSE IF ResumeCheck /\ found \in {"succeeded", "failed", "cut"}
        THEN Save(p, Ended(r, e, found = "succeeded"), "release") /\ UNCHANGED <<cur, plans>>
        ELSE IF ResumeCheck /\ found = "running"
        THEN /\ Save(p, [r EXCEPT !.status = "recovery", !.env[e] = "running"], "release")
@@ -222,29 +231,48 @@ Rollback(p) ==
 
 Targets(r) == {e \in Envs :
     \/ r.env[e] \in {"succeeded", "awaiting"}
-    \/ RollbackCovers /\ r.env[e] \in {"running", "failed"} /\ e \in new}
+    \/ RollbackCovers /\ r.env[e] \in {"running", "failed"}}
 
+\* release_reach (#1760): whether e has the new version, by its last plan and
+\* by what is deployed there.
+Reach(r, e) ==
+    LET found == PlanOf(r, e) IN
+    CASE found = None -> "absent"
+      [] found = "running" -> "unknown"
+      [] found = "computed" -> IF r.plan[e] = "rollback" THEN "present" ELSE "absent"
+      [] found = "succeeded" -> IF r.plan[e] = "rollback" THEN "absent" ELSE "present"
+      \* A cut-off rollback never recorded the old version.
+      [] found = "cut" -> IF r.plan[e] = "rollback" THEN "present" ELSE "unknown"
+      [] found = "failed" -> IF e \in new THEN "present" ELSE "absent"
+
+\* The code passes over an unknown environment and settles the rest first.
 NextTarget(p) ==
     LET r == copy[p]
         targets == Targets(r)
-        e == CHOOSE x \in targets : \A y \in targets : x >= y
-        found == PlanOf(r, e)
+        present == {x \in targets : Reach(r, x) = "present"}
+        e == CHOOSE x \in present : \A y \in present : x >= y
+        recovery == Save(p, [r EXCEPT !.status = "recovery"], "release")
+                    /\ UNCHANGED <<cur, plans>>
     IN
     /\ pc[p] = "next"
-    /\ IF targets = {}
-       THEN Save(p, [r EXCEPT !.status = "rolled_back"], "release") /\ UNCHANGED <<cur, plans>>
-       ELSE IF r.env[e] = "awaiting" /\ r.plan[e] # "rollback"
-       THEN Save(p, [r EXCEPT !.env[e] = "skipped"], "next") /\ UNCHANGED <<cur, plans>>
-       ELSE IF r.plan[e] = "rollback" /\ found = "succeeded"
-       THEN Save(p, [r EXCEPT !.env[e] = "rolled_back"], "next") /\ UNCHANGED <<cur, plans>>
-       ELSE IF \/ r.plan[e] = "rollback" /\ found \in {"running", "failed"}
-               \/ r.plan[e] = "deploy" /\ found = "running"
-       THEN Save(p, [r EXCEPT !.status = "recovery"], "release") /\ UNCHANGED <<cur, plans>>
-       ELSE /\ cur' = [cur EXCEPT ![p] = e]
-            /\ plans' = [plans EXCEPT ![e].rollback = IF @ = None THEN "computed" ELSE @]
-            /\ LET s == [r EXCEPT !.plan[e] = "rollback"] IN
-               \/ Save(p, s, "start")
-               \/ Save(p, [s EXCEPT !.status = "awaiting", !.env[e] = "awaiting"], "release")
+    /\ \/ /\ \E x \in targets : PlanOf(r, x) = "failed"  \* nobody recorded the version
+          /\ recovery
+       \/ IF present # {}
+          THEN /\ cur' = [cur EXCEPT ![p] = e]
+               /\ plans' = [plans EXCEPT ![e].rollback =
+                                IF @ \in {None, "failed", "cut"} THEN "computed" ELSE @]
+               /\ LET s == [r EXCEPT !.plan[e] = "rollback"] IN
+                  \/ Save(p, s, "start")
+                  \/ Save(p, [s EXCEPT !.status = "awaiting", !.env[e] = "awaiting"], "release")
+          ELSE IF \E x \in targets : Reach(r, x) = "unknown"
+          THEN recovery
+          ELSE /\ Save(p, [r EXCEPT !.status = "rolled_back",
+                                    !.env = [x \in Envs |->
+                                        IF x \notin targets THEN @[x]
+                                        ELSE IF r.plan[x] = "rollback" THEN "rolled_back"
+                                        ELSE IF @[x] = "failed" THEN "failed"
+                                        ELSE "skipped"]], "release")
+               /\ UNCHANGED <<cur, plans>>
     /\ UNCHANGED <<lease, envLease, new, commands, repeated, forward>>
 
 -----------------------------------------------------------------------------
@@ -256,11 +284,12 @@ Start(p) ==
     LET e == cur[p] IN
     /\ pc[p] = "start"
     /\ IF envLease[e] # None \/ (ResumeCheck /\ plans[e][Kind(p)] # "computed")
-       THEN Go(p, "release") /\ UNCHANGED <<envLease, plans>>
+       THEN Go(p, "release") /\ UNCHANGED <<envLease, plans, repeated>>
        ELSE /\ envLease' = [envLease EXCEPT ![e] = p]
+            /\ repeated' = (repeated \/ plans[e][Kind(p)] = "succeeded")
             /\ plans' = [plans EXCEPT ![e][Kind(p)] = "running"]
             /\ Go(p, "fence")
-    /\ UNCHANGED <<rec, lease, new, copy, cur, commands, history>>
+    /\ UNCHANGED <<rec, lease, new, copy, cur, commands, asked, stale, forward>>
 
 Fenced(p) == envLease[cur[p]] = p /\ (HeldFence => Holds(p))
 
@@ -286,7 +315,9 @@ Mutate(p) ==
 End(p, ok) ==
     LET e == cur[p] IN
     /\ pc[p] = "end"
-    /\ new' = IF ~ok /\ Kind(p) = "deploy" THEN new \ {e} ELSE new
+    \* A failed plan restores what the environment had, under the same fence.
+    /\ new' = IF ok \/ ~Fenced(p) THEN new
+              ELSE IF Kind(p) = "deploy" THEN new \ {e} ELSE new \cup {e}
     /\ IF Fenced(p)
        THEN /\ plans' = [plans EXCEPT ![e][Kind(p)] = IF ok THEN "succeeded" ELSE "failed"]
             /\ envLease' = [envLease EXCEPT ![e] = None]
@@ -307,7 +338,7 @@ Capture(p) ==
 
 Next ==
     \/ LeaseLapses
-    \/ \E e \in Envs : EnvLeaseLapses(e) \/ \E k \in Kinds : Recover(e, k)
+    \/ \E e \in Envs : EnvLeaseLapses(e) \/ \E k \in Kinds : Recover(e, k) \/ Settle(e, k)
     \/ \E p \in Procs :
          \/ Crash(p) \/ Release(p) \/ Stop(p)
          \/ \E c \in {"advance", "rollback"} : Command(p, c)
@@ -325,7 +356,7 @@ Symmetry == Permutations(Procs)
 \* Only the holder of the wave lease saves the record or changes a target.
 OnlyHolderActs == ~stale
 
-\* A finished environment is never deployed again.
+\* A finished plan never runs again, and its environment is not deployed again.
 NoRepeat == ~repeated
 
 \* A wave that says it succeeded deployed every environment.
