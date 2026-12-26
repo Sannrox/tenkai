@@ -44,8 +44,8 @@ reachable state. All runs have two controllers:
 | --- | --- | --- | --- |
 | 3 replicas, minimum 2 (`Availability.cfg`) | 4,476,655 | 79 | no violation |
 | 2 replicas, minimum 1 (`AvailabilityMinOne.cfg`) | 554,638 | 71 | no violation |
-| 2 environments, 4 commands (`Record.cfg`) | 224,041 | 47 | no violation |
-| 3 environments, 6 commands (`RecordThree.cfg`) | 9,893,219 | 71 | no violation |
+| 2 environments, 4 commands (`Record.cfg`) | 221,308 | 47 | no violation |
+| 3 environments, 6 commands (`RecordThree.cfg`) | 9,585,257 | 71 | no violation |
 
 Removing any one guard breaks a property. The README lists the mutants.
 
@@ -147,6 +147,11 @@ The defects above describe `787580ba`. Repaired since:
   the wave reads `recovery_required` instead of `rolled_back`. Such a run must
   stay unknown until it is settled: the model refuted a rollback that calls the
   release gone as soon as the plan is marked failed.
+- The fourth ([#1762](https://github.com/Sannrox/tenkai/issues/1762)):
+  `wave resume` judges a wave in `recovery_required` again by the plan it waits
+  for. It records the outcome of a plan that finished and goes on under the
+  fail policy. A plan that still runs, or was cut off and is not settled, keeps
+  the wave where it is.
 
 ## Consequences
 

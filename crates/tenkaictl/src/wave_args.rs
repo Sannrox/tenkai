@@ -34,7 +34,7 @@ pub(crate) enum WaveCommand {
     Status { name: String },
     /// Stop advancing a durable wave without rewriting completed cohorts.
     Stop { name: String },
-    /// Resume an admitted or awaiting-approval wave.
+    /// Resume a wave that is admitted, stopped, awaiting approval, or waiting for recovery.
     Resume {
         name: String,
         #[command(flatten)]

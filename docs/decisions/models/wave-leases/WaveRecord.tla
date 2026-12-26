@@ -189,7 +189,8 @@ Stop(p) ==
 (* advance_locked.                                                         *)
 
 Advance(p) ==
-    LET r == IF copy[p].status = "stopped"
+    \* A wave in recovery is judged again by the plan it waits for (#1762).
+    LET r == IF copy[p].status \in {"stopped", "recovery"}
              THEN [copy[p] EXCEPT !.status = "running"] ELSE copy[p]
         open == {e \in Envs : r.env[e] \in Pending}
         e == CHOOSE x \in open : \A y \in open : x <= y
@@ -200,9 +201,9 @@ Advance(p) ==
        THEN Go(p, "release") /\ UNCHANGED <<rec, copy, cur, plans, asked, stale>>
        ELSE IF open = {}
        THEN Save(p, Refresh(r), "release") /\ UNCHANGED <<cur, plans>>
-       ELSE IF ResumeCheck /\ found \in {"succeeded", "failed", "cut"}
+       ELSE IF ResumeCheck /\ found \in {"succeeded", "failed"}
        THEN Save(p, Ended(r, e, found = "succeeded"), "release") /\ UNCHANGED <<cur, plans>>
-       ELSE IF ResumeCheck /\ found = "running"
+       ELSE IF ResumeCheck /\ found \in {"running", "cut"}
        THEN /\ Save(p, [r EXCEPT !.status = "recovery", !.env[e] = "running"], "release")
             /\ UNCHANGED <<cur, plans>>
        ELSE IF r.plan[e] = "rollback"           \* refused: use wave rollback

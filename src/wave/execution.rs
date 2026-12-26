@@ -1030,6 +1030,17 @@ async fn resume_existing_plan(
         return Ok(false);
     };
     let plan = plan::load(ctx, &plan_id).await?;
+    // A run that was cut off counts as failed only once somebody recorded what
+    // it left behind (ADR 0017, rule 5).
+    if matches!(plan.state, PlanState::Failed | PlanState::Blocked)
+        && let ReleaseReach::Unknown(detail) = release_reach(ctx, &record.version, &plan).await?
+    {
+        record.status = WaveStatus::RecoveryRequired;
+        record.environments[index].status = WaveEnvironmentStatus::Running;
+        record.environments[index].detail = detail;
+        persist(ctx, record, lease).await?;
+        return Ok(true);
+    }
     match plan.state {
         PlanState::Succeeded | PlanState::Failed | PlanState::Blocked => {
             let dummy = Vec::new();
@@ -1097,6 +1108,10 @@ async fn advance_locked(
         record.status = WaveStatus::Running;
         record.operator_decision = Some("resume".into());
         persist(ctx, &mut record, lease).await?;
+    }
+    if record.status == WaveStatus::RecoveryRequired {
+        // Judged again below by the plan it waits for (#1762).
+        record.status = WaveStatus::Running;
     }
     if record.status.is_terminal() {
         return Ok(record);
@@ -1494,7 +1509,7 @@ async fn release_reach(ctx: &mut Ctx, version: &str, plan: &Plan) -> Result<Rele
         PlanState::Computed => return Ok(ReleaseReach::Absent),
         PlanState::Running => {
             return Ok(ReleaseReach::Unknown(format!(
-                "plan {} is still running; reconcile {environment} once its controller is gone, then retry `tenkaictl wave rollback`",
+                "plan {} is still running; reconcile {environment} once its controller is gone, then run the wave command again",
                 plan.id
             )));
         }
@@ -1511,7 +1526,7 @@ async fn release_reach(ctx: &mut Ctx, version: &str, plan: &Plan) -> Result<Rele
             || property("deployment_unknown_plan").is_some()
         {
             return Ok(ReleaseReach::Unknown(format!(
-                "plan {} was cut off or failed before the version of {instance} was recorded; settle it with another run in {environment} or `tenkaictl env reconcile`, then retry `tenkaictl wave rollback`",
+                "plan {} was cut off or failed before the version of {instance} was recorded; settle it with another run in {environment} or `tenkaictl env reconcile`, then run the wave command again",
                 plan.id
             )));
         }

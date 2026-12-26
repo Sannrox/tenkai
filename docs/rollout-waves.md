@@ -80,6 +80,13 @@ conflict. Stop-on-failure keeps completed cohorts and marks later work skipped.
 Restart reloads the wave from Tenkai operational storage; optional providers
 are not recovery material.
 
+A wave reads `recovery_required` when a restart finds a plan still running, or
+one that was cut off before anybody recorded which version its environment has.
+Reconcile that environment, with `tenkaictl env reconcile` if the detail asks
+for it, then run `wave resume`. The wave records the plan's outcome and goes on
+under its fail policy; a run that was cut off counts as failed. Until then,
+`wave resume` changes nothing and names the plan or environment again.
+
 Once `wave rollback` has recorded a rollback, only `wave rollback` continues
 the wave. `wave resume` and `wave stop` are refused until it reads
 `rolled_back`, so an interrupted rollback never turns back into a rollout. Run
