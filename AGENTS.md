@@ -92,9 +92,16 @@ repository-only operating Skill.
   Linux; `--install` fetches the pinned proof system first, and `--model` picks
   one. The `Lease proof` workflow runs it on Pull Requests that change a model
   or its proof.
+- `python3 scripts/ci/check_models.py` model-checks every configuration under
+  `docs/decisions/models/` and compares each result with the one on the first
+  line of its `.cfg`; `--install` fetches the pinned model checker first,
+  `--model` picks one folder, and `--quick` leaves out the configurations
+  marked `Weekly.`. The `Model check` workflow runs it weekly, and with
+  `--quick` on Pull Requests that change a model or the code it mirrors. It
+  does not read that code: change the model with it.
 - `python3 -m unittest discover -s scripts/tests -t .` runs the script tests
   (scripts under `scripts/release/` and `scripts/ci/`, and the structure of the
-  release, fuzz, mutants, proofs and lease proof workflows);
+  release, fuzz, mutants, proofs, lease proof and model check workflows);
   `scripts/tests/requirements.txt` pins PyYAML by hash. CI runs it, with
   `bash scripts/package-release-binaries.sh self-test` and
   `bash scripts/test-install-script.sh`, as `Release tests`.

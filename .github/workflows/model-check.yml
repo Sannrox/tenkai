@@ -1,0 +1,47 @@
+name: Model check
+
+# Runs the lease models of ADR 0065, 0066 and 0069 and compares every result
+# with the documented one (#1755). A change to the code a model mirrors runs it
+# too, as a reminder to update the model: the checker does not read that code.
+on:
+  pull_request:
+    paths:
+      - docs/decisions/models/**
+      - crates/tenkai-postgres/src/postgres_imp/connection/writer_lease.rs
+      - crates/tenkai-sqlite/src/plans.rs
+      - src/apply/abandoned_plan.rs
+      - src/apply/execution_lease.rs
+      - src/spoke_fence.rs
+      - src/spoke_standby.rs
+      - src/topology.rs
+      - src/topology_drill.rs
+      - src/wave/execution.rs
+      - src/writer_fence.rs
+      - scripts/ci/prove.py
+      - scripts/ci/check_models.py
+      - .github/workflows/model-check.yml
+  schedule:
+    - cron: "47 3 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the lease models
+    runs-on: ubuntu-latest
+    # Every size takes about 25 minutes on ten cores; a pull request, two.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the model checker
+        run: python3 scripts/ci/check_models.py --install
+      - name: Check the models
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci/check_models.py --quick
+      - name: Check the models at every size
+        if: github.event_name != 'pull_request'
+        run: python3 scripts/ci/check_models.py

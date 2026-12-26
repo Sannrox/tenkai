@@ -99,10 +99,10 @@ not run. The bug is
    promoted.
 3. **A witness does not replace the shared lock.** If automatic promotion is
    built, it claims the shared lock directory whether or not a witness voted.
-4. **Keep the model beside this ADR and the model checker out of CI,** as ADR
-   0065 does. Run it again, mutants included, when `src/spoke_standby.rs` or
-   the SQLite `grant_lease` changes how a lease is taken, promoted or checked,
-   and as part of #1693.
+4. **Keep the model beside this ADR,** as ADR 0065 does. Change it when
+   `src/spoke_standby.rs` or the SQLite `grant_lease` changes how a lease is
+   taken, promoted or checked. CI runs the model checker since
+   [#1755](https://github.com/Sannrox/tenkai/issues/1755).
 
 ## Amendment: the fence as built (2026-12-25, #1693)
 

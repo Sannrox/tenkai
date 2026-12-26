@@ -121,10 +121,10 @@ stored the record or plan state that the crash leaves behind.
 3. **Do not write a proof for every size now.** Every defect shows up in the
    smallest sizes and lies in the crash rules, not in the leases. Consider a
    proof if the leases themselves change.
-4. **Keep the models beside this ADR and the model checker out of CI,** as ADR
-   0065 does. Run them again, mutants included, when the files listed in the
-   README change how a lease is taken, renewed or checked, or how an
-   interrupted wave recovers, and with each repair above.
+4. **Keep the models beside this ADR,** as ADR 0065 does. Change them when the
+   files listed in the README change how a lease is taken, renewed or checked,
+   or how an interrupted wave recovers. CI runs the model checker since
+   [#1755](https://github.com/Sannrox/tenkai/issues/1755).
 
 ## Repairs
 

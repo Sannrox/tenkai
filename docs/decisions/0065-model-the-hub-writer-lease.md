@@ -161,11 +161,12 @@ Neither counts as a model violation, so no bug Issue is filed.
 ## Decision
 
 1. **Keep the model, and change it with the code.** The model lives beside
-   this ADR. It is run again, mutants included, whenever
-   `writer_lease.rs` or `writer_fence.rs` changes how a lease is taken,
-   renewed, released or checked. The model checker is not a CI job: the
-   protocol has not changed since 0.6.0, and the run needs Java and the TLA+
-   tools. The proof is checked in CI, only on Pull Requests that change the
+   this ADR and changes whenever `writer_lease.rs` or `writer_fence.rs`
+   changes how a lease is taken, renewed, released or checked. Since
+   [#1755](https://github.com/Sannrox/tenkai/issues/1755) CI runs the model
+   checker, mutants included, on a Pull Request that changes the model or those
+   files, and weekly at every size. It does not read the Rust code, so a green
+   run does not show that the model still matches it. The proof is checked in CI, only on Pull Requests that change the
    model or the proof (#1672).
 2. **Do not build deterministic simulation of the reconcile tick now.** The
    safety property is decided inside PostgreSQL by two row locks and one

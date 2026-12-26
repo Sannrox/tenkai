@@ -13,16 +13,18 @@ shows and what it leaves out.
 | `MutantNoCheck.cfg` | writes skip the commit-time lease check | `NoStaleCommit` violated |
 | `MutantNoShare.cfg` | the check drops the row lock before commit | `NoStaleCommit` violated |
 
-Run it with the TLA+ tools 1.7.4 (`tla2tools.jar`, SHA-256
-`936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`) on
-Java 11 or later, from this directory:
+Run it with Java 11 or later, from the repository root. The first command
+downloads the pinned TLA+ tools:
 
 ```bash
-for cfg in HubWriterLease Larger MutantNoCheck MutantNoShare; do
-  java -cp tla2tools.jar tlc2.TLC -workers auto \
-    -metadir "$(mktemp -d)" -config "$cfg.cfg" HubWriterLease.tla
-done
+python3 scripts/ci/check_models.py --install   # once
+python3 scripts/ci/check_models.py --model hub-writer-lease
 ```
+
+The script compares each result with the one on the first line of the `.cfg`.
+The `Model check` workflow runs it weekly. It also runs it with `--quick`, which
+leaves out the configurations marked `Weekly.`, on every Pull Request that
+changes a model or the code it mirrors.
 
 ## Proof for every size
 
@@ -43,6 +45,6 @@ A change to the model that breaks the proof means the protocol or the proof's
 invariant `Inv` is wrong. Run the model checker first: it prints the steps to
 a violation, and the proof system does not.
 
-The model mirrors `crates/tenkai-postgres/src/postgres_imp/writer_lease.rs`
-and `src/writer_fence.rs`. Change it, and run it again, whenever either
-file changes how a lease is taken, renewed, released or checked.
+The model mirrors `crates/tenkai-postgres/src/postgres_imp/connection/writer_lease.rs`
+and `src/writer_fence.rs`. Change it whenever either file changes how a lease is
+taken, renewed, released or checked.
