@@ -1866,6 +1866,58 @@ document = "suite.json"
         let _ = std::fs::remove_dir_all(&wave.root);
     }
 
+    /// #1762: a wave that waits for recovery goes on once its plan finished.
+    #[tokio::test]
+    async fn a_wave_in_recovery_continues_once_its_plan_finished() {
+        let mut wave = HalfRolledOut::new("recovery-finished").await;
+        wave.advance().await.unwrap();
+        let before = wave.record().await;
+        let plan_id = before.environments[1].plan_id.clone().unwrap();
+        wave.set_plan_state(&plan_id, plan::PlanState::Running)
+            .await;
+        for _ in 0..2 {
+            let waiting = wave.advance().await.unwrap();
+            assert_eq!(waiting.status, WaveStatus::RecoveryRequired);
+            assert!(waiting.environments[1].detail.contains("reconcile"));
+        }
+
+        wave.set_plan_state(&plan_id, plan::PlanState::Succeeded)
+            .await;
+        let finished = wave.advance().await.unwrap();
+        assert_eq!(finished.status, WaveStatus::Succeeded);
+        assert_eq!(finished.environments[0], before.environments[0]);
+        let _ = std::fs::remove_dir_all(&wave.root);
+    }
+
+    /// #1762: a run that was cut off counts as failed only once somebody
+    /// recorded what it left behind.
+    #[tokio::test]
+    async fn a_wave_in_recovery_waits_until_its_environment_is_settled() {
+        let mut wave = HalfRolledOut::new("recovery-settled").await;
+        wave.advance().await.unwrap();
+        let plan_id = wave.record().await.environments[1].plan_id.clone().unwrap();
+        wave.set_plan_state(&plan_id, plan::PlanState::Running)
+            .await;
+        wave.advance().await.unwrap();
+        assert!(
+            crate::apply::fail_abandoned_plan(&mut wave.ctx, &plan_id, "b", "stopped", &[])
+                .await
+                .unwrap()
+        );
+        let waiting = wave.advance().await.unwrap();
+        assert_eq!(waiting.status, WaveStatus::RecoveryRequired);
+        assert!(waiting.environments[1].detail.contains("env reconcile"));
+
+        crate::environment::reconcile_instance(&mut wave.ctx, "b", "pair", None, Some("1.0.0"))
+            .await
+            .unwrap();
+        let failed = wave.advance().await.unwrap();
+        assert_eq!(failed.status, WaveStatus::Failed);
+        assert_eq!(failed.environments[1].status, WaveEnvironmentStatus::Failed);
+        assert_eq!(wave.deployed().await, ["2.0.0", "1.0.0"]);
+        let _ = std::fs::remove_dir_all(&wave.root);
+    }
+
     #[tokio::test]
     async fn stop_then_rollback_uses_tenkai_owned_plan() {
         let root = temp_root("rollback");
