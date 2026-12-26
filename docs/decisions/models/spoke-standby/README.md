@@ -20,19 +20,21 @@ refuses older generations.
 | `SeparateLocks.cfg` | promotions use separate lock directories | `OneWriterPerGeneration` violated |
 | `AsBuilt.cfg` | what applies do with `TENKAI_SPOKE_LEASE_DIR` set, `OneWriterPerGeneration` only | no error |
 | `AsBuiltNoStall.cfg` | the same without a stall between the check and the effect, all three properties | no error |
-| `AsBuiltStall.cfg` | the same as `AsBuilt.cfg`, all three properties | `NoStaleEffect` or `NoReceiptReplay` violated |
+| `AsBuiltStall.cfg` | the same as `AsBuilt.cfg`, all three properties | `NoStaleEffect` violated |
 | `AsWired.cfg` | what applies did before #1693: no promoted generation, no fence | `OneWriterPerGeneration` violated |
 
-Run it with the TLA+ tools 1.7.4 (`tla2tools.jar`, SHA-256
-`936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`) on
-Java 11 or later, from this directory:
+Run it with Java 11 or later, from the repository root. The first command
+downloads the pinned TLA+ tools:
 
 ```bash
-for cfg in *.cfg; do
-  java -cp tla2tools.jar tlc2.TLC -workers auto \
-    -metadir "$(mktemp -d)" -config "$cfg" SpokeStandby.tla
-done
+python3 scripts/ci/check_models.py --install   # once
+python3 scripts/ci/check_models.py --model spoke-standby
 ```
+
+The script compares each result with the one on the first line of the `.cfg`.
+The `Model check` workflow runs it weekly. It also runs it with `--quick`, which
+leaves out the configurations marked `Weekly.`, on every Pull Request that
+changes a model or the code it mirrors.
 
 ## Proof for every size
 
@@ -63,5 +65,5 @@ a violation, and the proof system does not. The proof says nothing about
 whether the Rust code follows the model.
 
 The model mirrors `src/spoke_standby.rs`, `src/spoke_fence.rs` and `grant_lease` in
-`crates/tenkai-sqlite/src/plans.rs`. Change it, and run it again, whenever
+`crates/tenkai-sqlite/src/plans.rs`. Change it whenever
 any of them changes how a spoke lease is taken, promoted or checked.

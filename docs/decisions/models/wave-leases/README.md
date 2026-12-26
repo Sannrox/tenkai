@@ -33,24 +33,21 @@ roll it back.
 | `MutantNoWaveFence.cfg` | the renewal leaves out the wave lease | `OnlyHolderActs` violated |
 | `MutantNoResumeCheck.cfg` | a resumed wave ignores its plan's state | `NoRepeat` violated |
 
-Run them with the TLA+ tools 1.7.4 (`tla2tools.jar`, SHA-256
-`936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`) on
-Java 11 or later, from this directory:
+Run them with Java 11 or later, from the repository root. The first command
+downloads the pinned TLA+ tools:
 
 ```bash
-for cfg in *.cfg; do
-  case $cfg in
-    Availability* | *TopologyLease* | *HeldFence* | *RunningIgnored* | *DrillOrder*)
-      module=TopologyAvailability ;;
-    *) module=WaveRecord ;;
-  esac
-  java -cp tla2tools.jar tlc2.TLC -workers auto \
-    -metadir "$(mktemp -d)" -config "$cfg" "$module.tla"
-done
+python3 scripts/ci/check_models.py --install   # once
+python3 scripts/ci/check_models.py --model wave-leases
 ```
+
+The script compares each result with the one on the first line of the `.cfg`.
+The `Model check` workflow runs it weekly. It also runs it with `--quick`, which
+leaves out the configurations marked `Weekly.`, on every Pull Request that
+changes a model or the code it mirrors.
 
 The models mirror `src/wave/execution.rs`, `src/topology.rs`,
 `src/topology_drill.rs`, `src/apply/execution_lease.rs` and the plan recovery in
-`src/apply/abandoned_plan.rs`. Change them, and run them again,
+`src/apply/abandoned_plan.rs`. Change them
 whenever any of these changes how a wave, topology or environment lease is
 taken, renewed or checked, or how an interrupted wave recovers.
