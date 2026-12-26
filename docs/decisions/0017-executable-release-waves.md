@@ -67,8 +67,13 @@ closed. Optional providers are never required to resume or roll back a wave.
    `recovery_required` until normal environment reconciliation makes the
    target unambiguous; the wave does not guess success.
 6. **Rollback is explicit.** `wave rollback` builds Tenkai rollback plans for
-   succeeded cohorts (reverse order) and executes them through the same
-   approval and fencing path. It does not invent a second rollback authority
+   every environment that has the release (reverse order) and executes them
+   through the same approval and fencing path. It judges an environment by its
+   last plan and its deployed version, not only by the wave record. If the
+   version is unknown, the wave ends `recovery_required` and names the
+   environment (amended by
+   [#1760](https://github.com/Sannrox/tenkai/issues/1760); before, only
+   succeeded cohorts were covered). It does not invent a second rollback authority
    and does not require an optional provider.
 
 ### Compatibility

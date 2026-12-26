@@ -1734,6 +1734,19 @@ document = "suite.json"
             .unwrap();
         }
 
+        /// Leaves the plan as a controller that stopped, or recovery, would.
+        async fn set_plan_state(&mut self, plan_id: &str, state: plan::PlanState) {
+            let mut stored = plan::load(&mut self.ctx, plan_id).await.unwrap();
+            plan::transition(
+                &mut self.ctx,
+                &mut stored,
+                plan::Transition::new(state, "fixture"),
+                plan::Persistence::Standard,
+            )
+            .await
+            .unwrap();
+        }
+
         /// The versions deployed on `a` and `b`.
         async fn deployed(&mut self) -> Vec<String> {
             let mut versions = Vec::new();
@@ -1783,6 +1796,72 @@ document = "suite.json"
             rolled_back.environments[0].status,
             WaveEnvironmentStatus::RolledBack
         );
+        assert_eq!(wave.deployed().await, ["1.0.0", "1.0.0"]);
+        let _ = std::fs::remove_dir_all(&wave.root);
+    }
+
+    /// #1760: a rollback covers the environment whose upgrade nobody recorded.
+    #[tokio::test]
+    async fn a_rollback_covers_an_upgrade_the_wave_never_recorded() {
+        let mut wave = HalfRolledOut::new("unrecorded-upgrade").await;
+        wave.advance().await.unwrap();
+        let plan_id = wave.record().await.environments[1].plan_id.clone().unwrap();
+        wave.set_plan_state(&plan_id, plan::PlanState::Running)
+            .await;
+        let mut object = crate::environment::environment(&mut wave.ctx, "b")
+            .await
+            .unwrap();
+        for (key, value) in [
+            ("deployed.pair", "2.0.0"),
+            ("deployed_release.pair", "tenkai:release:pair@2.0.0"),
+            ("deployed_prev.pair", "1.0.0"),
+        ] {
+            object.properties.insert(key.into(), value.into());
+        }
+        wave.ctx.put(object).await.unwrap();
+
+        // Its controller is not known to be gone: a goes back, b is named.
+        wave.rollback().await.unwrap();
+        wave.sign().await;
+        let waiting = wave.rollback().await.unwrap();
+        assert_eq!(waiting.status, WaveStatus::RecoveryRequired);
+        assert!(waiting.environments[1].detail.contains(&plan_id));
+        assert_eq!(wave.deployed().await, ["1.0.0", "2.0.0"]);
+
+        // Recovery failed the plan, and what it recorded still counts.
+        wave.set_plan_state(&plan_id, plan::PlanState::Failed).await;
+        wave.rollback().await.unwrap();
+        wave.sign().await;
+        let rolled_back = wave.rollback().await.unwrap();
+        assert_eq!(rolled_back.status, WaveStatus::RolledBack);
+        assert_eq!(wave.deployed().await, ["1.0.0", "1.0.0"]);
+        let _ = std::fs::remove_dir_all(&wave.root);
+    }
+
+    /// #1760: a version nobody recorded is not reported as rolled back.
+    #[tokio::test]
+    async fn a_rollback_waits_for_an_environment_whose_version_is_unknown() {
+        let mut wave = HalfRolledOut::new("unknown-version").await;
+        wave.advance().await.unwrap();
+        let plan_id = wave.record().await.environments[1].plan_id.clone().unwrap();
+        wave.set_plan_state(&plan_id, plan::PlanState::Running)
+            .await;
+        assert!(
+            crate::apply::fail_abandoned_plan(&mut wave.ctx, &plan_id, "b", "stopped", &[])
+                .await
+                .unwrap()
+        );
+        wave.rollback().await.unwrap();
+        wave.sign().await;
+        let waiting = wave.rollback().await.unwrap();
+        assert_eq!(waiting.status, WaveStatus::RecoveryRequired);
+        assert!(waiting.environments[1].detail.contains("env reconcile"));
+
+        crate::environment::reconcile_instance(&mut wave.ctx, "b", "pair", None, Some("1.0.0"))
+            .await
+            .unwrap();
+        let rolled_back = wave.rollback().await.unwrap();
+        assert_eq!(rolled_back.status, WaveStatus::RolledBack);
         assert_eq!(wave.deployed().await, ["1.0.0", "1.0.0"]);
         let _ = std::fs::remove_dir_all(&wave.root);
     }

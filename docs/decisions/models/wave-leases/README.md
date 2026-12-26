@@ -23,15 +23,15 @@ roll it back.
 
 | File | Checks | Expected |
 | --- | --- | --- |
-| `Record.cfg` | two environments, four commands, with both rollback rules repaired | no error |
+| `Record.cfg` | two environments, four commands | no error |
 | `RecordThree.cfg` | the same, three environments and six commands | no error |
 | `RecordNoStick.cfg` | the rule before #1759: `advance` continues a wave that is rolling back | `RollbackHolds` violated |
-| `RecordNoCover.cfg` | the shipped rule: a rollback leaves out an environment whose run was cut off | `RolledBackEverywhere` violated |
+| `RecordNoCover.cfg` | the rule before #1760: a rollback leaves out an environment whose run was cut off | `RolledBackEverywhere` violated |
 | `RecordStall.cfg` | a stall between the lease renewal and the mutation | `OnlyHolderActs` violated |
 | `MutantNoWaveLease.cfg` | no wave lease | `RollbackHolds` violated |
 | `MutantUnguardedSave.cfg` | the record is saved without the lease | `OnlyHolderActs` violated |
 | `MutantNoWaveFence.cfg` | the renewal leaves out the wave lease | `OnlyHolderActs` violated |
-| `MutantNoResumeCheck.cfg` | a resumed wave ignores its plan's state | `RolledBackEverywhere` violated |
+| `MutantNoResumeCheck.cfg` | a resumed wave ignores its plan's state | `NoRepeat` violated |
 
 Run them with the TLA+ tools 1.7.4 (`tla2tools.jar`, SHA-256
 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`) on

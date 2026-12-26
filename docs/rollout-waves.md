@@ -86,6 +86,12 @@ the wave. `wave resume` and `wave stop` are refused until it reads
 `wave rollback` again to finish it; a rollback plan that already ran is not run
 twice.
 
+A rollback covers every environment that has the release, also one whose upgrade
+finished before the wave could record it. If a run was cut off and nobody knows
+which version an environment has, the rollback finishes the other environments
+and the wave reads `recovery_required`. Its detail names the plan. Settle that
+environment with `tenkaictl env reconcile`, then run `wave rollback` again.
+
 Databases created before this schema need `tenkaictl init` so `tenkai.wave` is
 registered. Wave records store identifiers, digests, statuses, and bounded
 detail only.

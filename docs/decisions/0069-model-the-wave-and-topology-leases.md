@@ -44,8 +44,8 @@ reachable state. All runs have two controllers:
 | --- | --- | --- | --- |
 | 3 replicas, minimum 2 (`Availability.cfg`) | 4,476,655 | 79 | no violation |
 | 2 replicas, minimum 1 (`AvailabilityMinOne.cfg`) | 554,638 | 71 | no violation |
-| 2 environments, 4 commands (`Record.cfg`) | 122,743 | 41 | no violation |
-| 3 environments, 6 commands (`RecordThree.cfg`) | 1,940,331 | 60 | no violation |
+| 2 environments, 4 commands (`Record.cfg`) | 224,041 | 47 | no violation |
+| 3 environments, 6 commands (`RecordThree.cfg`) | 9,893,219 | 71 | no violation |
 
 Removing any one guard breaks a property. The README lists the mutants.
 
@@ -140,15 +140,21 @@ The defects above describe `787580ba`. Repaired since:
   refuted two simpler repairs. Treating the replica as already down let a
   second wave take it beside another one. Skipping a replica that was out for a
   drill let the drill's restore record it as healthy.
+- The third ([#1760](https://github.com/Sannrox/tenkai/issues/1760)): a
+  rollback also covers environments recorded as running, failed or blocked. It
+  judges each by its last plan and by what is deployed there. When a run was
+  cut off before the version was recorded, the rollback finishes the others and
+  the wave reads `recovery_required` instead of `rolled_back`. Such a run must
+  stay unknown until it is settled: the model refuted a rollback that calls the
+  release gone as soon as the plan is marked failed.
 
 ## Consequences
 
 - After a controller dies during a wave, its replica holds back other waves on
   the topology until a run succeeds there or `tenkaictl env reconcile` records
   what is deployed.
-- Until the third repair lands, compare the deployed version of every
-  environment with the expected one after a rollback, even when the wave reports
-  `rolled_back`.
+- After a controller dies during a wave, `wave rollback` may end in
+  `recovery_required`. Settle the environment it names, then run it again.
 
 ## Alternatives considered
 
