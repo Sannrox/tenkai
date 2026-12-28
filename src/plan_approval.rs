@@ -392,11 +392,20 @@ pub async fn verify_for_execution_named(
         bail!("plan approval is missing");
     }
     // Verify each envelope before unique-by-key so an expired or unusable
-    // request file cannot hide a collected renewal for the same signer.
+    // request file cannot hide a collected renewal for the same signer, and
+    // before counting so an outdated automatic one cannot hide a human one.
     let mut verified = Vec::new();
     let mut last_error = None;
     for envelope in envelopes {
-        match verify_envelope(plan, &envelope, &roots, now, skip_gates) {
+        let checked = match verify_envelope(plan, &envelope, &roots, now, skip_gates) {
+            Ok(evidence) if evidence.policy_provider == "builtin-auto" => {
+                check_live_automatic_policy(ctx, plan, &evidence, skip_gates)
+                    .await
+                    .map(|()| evidence)
+            }
+            checked => checked,
+        };
+        match checked {
             Ok(evidence) => verified.push((envelope, evidence)),
             Err(error) => last_error = Some(error),
         }
@@ -454,46 +463,6 @@ pub async fn verify_for_execution_named(
         .find(|(envelope, _)| counted_keys.contains(envelope.key_id.as_str()))
         .map(|(_, evidence)| evidence.clone())
         .context("plan approval is missing")?;
-    if evidence.policy_provider == "builtin-auto" {
-        let environment = crate::environment::environment(ctx, &plan.environment).await?;
-        let policy = crate::approval_policy::load_live_policy(&environment.properties)?
-            .ok_or_else(|| {
-                anyhow::anyhow!("automatic approval requires a live environment policy")
-            })?;
-        if policy.mode != crate::approval_policy::PolicyMode::Auto
-            || crate::approval_policy::signer_key_id(&policy)?.as_deref()
-                != Some(evidence.key_id.as_str())
-        {
-            bail!("automatic approval signer is not authorized by this environment's live policy");
-        }
-        if evidence.policy_digest != policy.digest()? {
-            bail!(
-                "automatic approval policy digest no longer matches the current environment policy"
-            );
-        }
-        let signals = crate::approval_policy::delivery_signals_for_plan(ctx, plan).await?;
-        if !matches!(
-            crate::approval_policy::evaluate(
-                &policy,
-                plan,
-                skip_gates,
-                signals,
-                crate::criticality_store::effective_for_targets(
-                    ctx,
-                    &plan.environment,
-                    &plan
-                        .steps
-                        .iter()
-                        .map(|step| step.product.clone())
-                        .collect::<Vec<_>>(),
-                )
-                .await?,
-            ),
-            crate::approval_policy::Decision::Auto { .. }
-        ) {
-            bail!("live environment policy requires human approval");
-        }
-    }
     let roots = TrustRoots::load(trust_roots_path, TrustRootKind::PlanApproval)?;
     for counted in &tally.counted {
         let signer = roots.signer(TrustRootKind::PlanApproval, &counted.key_id)?;
@@ -511,6 +480,50 @@ pub async fn verify_for_execution_named(
         )?;
     }
     Ok(evidence)
+}
+
+/// Refuse an automatic approval the environment's live policy no longer grants.
+async fn check_live_automatic_policy(
+    ctx: &mut Ctx,
+    plan: &Plan,
+    evidence: &VerificationEvidence,
+    skip_gates: bool,
+) -> Result<()> {
+    let environment = crate::environment::environment(ctx, &plan.environment).await?;
+    let policy = crate::approval_policy::load_live_policy(&environment.properties)?
+        .ok_or_else(|| anyhow::anyhow!("automatic approval requires a live environment policy"))?;
+    if policy.mode != crate::approval_policy::PolicyMode::Auto
+        || crate::approval_policy::signer_key_id(&policy)?.as_deref()
+            != Some(evidence.key_id.as_str())
+    {
+        bail!("automatic approval signer is not authorized by this environment's live policy");
+    }
+    if evidence.policy_digest != policy.digest()? {
+        bail!("automatic approval policy digest no longer matches the current environment policy");
+    }
+    let signals = crate::approval_policy::delivery_signals_for_plan(ctx, plan).await?;
+    if !matches!(
+        crate::approval_policy::evaluate(
+            &policy,
+            plan,
+            skip_gates,
+            signals,
+            crate::criticality_store::effective_for_targets(
+                ctx,
+                &plan.environment,
+                &plan
+                    .steps
+                    .iter()
+                    .map(|step| step.product.clone())
+                    .collect::<Vec<_>>(),
+            )
+            .await?,
+        ),
+        crate::approval_policy::Decision::Auto { .. }
+    ) {
+        bail!("live environment policy requires human approval");
+    }
+    Ok(())
 }
 
 pub fn verify(

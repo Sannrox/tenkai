@@ -1558,6 +1558,69 @@ exclude_requester = true
     }
 
     #[tokio::test]
+    async fn an_outdated_automatic_approval_does_not_block_a_human_one() {
+        let dir = unique_dir("outdated-beside-human");
+        let key = write_seed(&dir);
+        let mut policy = auto_policy(&key, None);
+        let policy_path = write_policy(&dir, &policy);
+        let mut ctx = crate::client::Ctx::embedded(dir.join("state.db")).unwrap();
+        crate::ontology::register(&mut ctx).await.unwrap();
+        crate::plan::env_add(&mut ctx, "lab", "Lab").await.unwrap();
+        crate::environment::set_plan_approval_policy(&mut ctx, "lab", &policy_path)
+            .await
+            .unwrap();
+        let plan = sample_plan(Action::Install, "api");
+        let envelopes = dir.join("envelopes");
+        fs::create_dir(&envelopes).unwrap();
+        let automatic = envelopes.join("a.json");
+        let now = crate::now_millis();
+        sign_auto_approval(&policy, &plan, false, now, "auto".into(), &automatic).unwrap();
+        let trust = dir.join("approvers.toml");
+        crate::dev_sign::sign_plan_approval_for_digest(
+            &dir.join("human-keys"),
+            &format!("sha256:{}", plan.executable_digest().unwrap()),
+            "lab",
+            &envelopes.join("b.json"),
+            &trust,
+            3600,
+        )
+        .unwrap();
+        let load = |path: &Path| {
+            crate::plan_approval::TrustRoots::load(
+                path,
+                crate::signature_verification::TrustRootKind::PlanApproval,
+            )
+            .unwrap()
+        };
+        let mut roots = load(&trust);
+        roots
+            .signers
+            .extend(load(&write_trust_roots(&dir, &[7_u8; 32])).signers);
+        fs::write(&trust, toml::to_string(&roots).unwrap()).unwrap();
+        policy.require_human = vec![RequireHumanRule {
+            product: "api".into(),
+        }];
+        write_policy(&dir, &policy);
+
+        // Envelopes are read in file-name order: the automatic one first, then last.
+        for name in ["a.json", "c.json"] {
+            fs::rename(&automatic, envelopes.join(name)).unwrap();
+            let evidence = crate::plan_approval::verify_for_execution(
+                &mut ctx,
+                &plan,
+                &envelopes,
+                &trust,
+                crate::now_millis(),
+                false,
+            )
+            .await
+            .unwrap();
+            assert_eq!(evidence.policy_provider, "builtin");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn policy_changes_revoke_pending_auto_approvals_and_reconcile_refreshes_them() {
         let dir = unique_dir("policy-digest");
         let key = write_seed(&dir);
