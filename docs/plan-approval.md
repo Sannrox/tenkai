@@ -361,7 +361,8 @@ Execute re-checks the live policy. Clearing the policy path, switching
 leaves pending automatic envelopes unexecuted. Human-signed envelopes
 (`policy_provider` other than `builtin-auto`) are unchanged. An automatic envelope
 must match the current policy digest and configured signer at execution time,
-including direct apply and rollout waves. Reconciliation replaces an outdated
+including direct apply and rollout waves. One that does not is left out, and
+other valid approvals still count. Reconciliation replaces an outdated
 automatic envelope only when the current policy still permits automatic approval. Production
 environments should keep `mode = "manual"` or leave the property unset.
 A configured policy path whose file is missing is not "no policy": approval,
