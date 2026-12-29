@@ -1334,6 +1334,21 @@ mod tests {
         assert!(require_indexed_identity(&object).unwrap().steps.is_empty());
     }
 
+    /// `serde_json` reads an object whose first key is its reserved raw-value
+    /// key as embedded JSON text, so such a step must not pass as a plain one.
+    #[test]
+    fn identity_peek_rejects_the_reserved_raw_value_key_in_steps() {
+        let mut object = to_object(&plan(10)).unwrap();
+        let raw = object.properties.get("plan").unwrap().replace(
+            "\"steps\":[]",
+            r#""steps":[{"$serde_json::private::RawValue":"1"}]"#,
+        );
+        object.properties.insert("plan".into(), raw);
+        object.properties.insert("has_steps".into(), "true".into());
+        let error = format!("{:#}", require_indexed_identity(&object).unwrap_err());
+        assert!(error.contains("nesting of RawValue"), "{error}");
+    }
+
     #[test]
     fn from_object_rejects_environment_index_drift() {
         let plan = plan(10);
